@@ -1,0 +1,23 @@
+# 本地云端预览验收
+
+从仓库根目录运行。需要现有锁定依赖、Chrome、JDK 17、已启动的
+`127.0.0.1:3307/livedotmap`、已打包的 `server/target/livedotmap-server.jar`
+和 `npm run build:edgeone` 生成的静态文件。不要使用 `livedotmap_test`。
+
+```powershell
+$env:JAVA_HOME = '<JDK 17 目录>'
+$env:I1_ENV_FILE = '<已有的后端本地环境文件绝对路径>'
+$env:I1_SCREENSHOTS = '<截图输出目录绝对路径>'
+$env:TEMP = Join-Path $PWD 'server\target'
+$env:TMP = $env:TEMP
+node --test tests/e2e/cloud-preview-real.mjs
+```
+
+只跑一个尺寸时设 `I1_WIDTH` 为 `1440` 或 `390`；不设则跑两个。可省略
+`I1_SCREENSHOTS`。手机尺寸用浏览器真实触摸事件，不是物理手机。
+
+脚本自行在回环地址启动 Java（8080）和本地转发（8788）；这两个端口须空闲。
+Chrome 仅把 `preview.ldm.test` 解析到本机，以正常触发线上 UI，不改系统 DNS，
+不拦截或模拟业务请求。测试操作由页面发起，脚本只观察响应。数据库辅助程序
+仅对本次随机生成的账号制造会话过期，并在退出时清理该账号及关联数据。
+断电或强制中止进程可能绕开清理，不要在共享或正式数据库上运行。
