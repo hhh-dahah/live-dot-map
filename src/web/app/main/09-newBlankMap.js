@@ -121,20 +121,60 @@ function clampCounters(c, nodes, edges, anns){
   };
 }
 function deserialize(d){
+  const record = value => value && typeof value === 'object' && !Array.isArray(value);
+  const records = value => Array.isArray(value) ? value.filter(record) : [];
+  const text = (value, fallback = '') => typeof value === 'string' ? value : fallback;
+  const coordinate = value => Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER ? value : 0;
+  const optionalCoordinates = (item, keys) => {
+    for (const key of keys) if (item[key] !== undefined) item[key] = coordinate(item[key]);
+    return item;
+  };
+  const hasId = item => typeof item.id === 'string' && item.id.length > 0;
+  const common = (item, key) => {
+    const out = { ...item, [key]: text(item[key]) };
+    for (const key of ['createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'md']) {
+      if (out[key] !== undefined && typeof out[key] !== 'string') delete out[key];
+    }
+    for (const key of ['archived', 'shelved', 'resolved', 'hidden']) {
+      if (out[key] !== undefined && typeof out[key] !== 'boolean') delete out[key];
+    }
+    if (out.route != null && typeof out.route !== 'string') out.route = null;
+    return out;
+  };
   const td = today();
   currentMapDir = typeof d.mapDir === 'string' && d.mapDir ? d.mapDir : '.live-dot-map';
-  S.name = d.name || '未命名地图';
-  S.view = d.view || { x:0, y:0, k:1 };
-  const ui = d.ui || {};
-  S.showAnns = ui.showAnns !== false; S.showRoutes = ui.showRoutes !== false;
-  S.showNums = !!ui.showNums; S.showFailed = ui.showFailed !== false;
-  const c = d.counters || {};
-  S.routes = d.routes || [];
+  S.name = text(d.name) || '未命名地图';
+  const k = coordinate(d.view?.k);
+  S.view = { x:coordinate(d.view?.x), y:coordinate(d.view?.y), k:k > 0 ? k : 1 };
+  const ui = d.ui;
+  S.showAnns = ui?.showAnns !== false; S.showRoutes = ui?.showRoutes !== false;
+  S.showNums = ui?.showNums === true; S.showFailed = ui?.showFailed !== false;
+  const c = Object.fromEntries(['num', 'edge', 'ann', 'nodeName', 'edgeName', 'routeName']
+    .map(key => [key, Number.isSafeInteger(d.counters?.[key]) ? d.counters[key] : undefined]));
+  S.routes = records(d.routes).filter(hasId).map(r => common(r, 'name'));
   // 保留文档中的原始 kind；“结果”兼容映射只用于 UI 展示，不能把旧值写成
   // schema 不认识的 normal，否则降级导出/重新保存会被校验拒绝。
-  S.nodes = (d.nodes || []).map(n => ({ r:34, createdAt:td, updatedAt:td, ...n }));
-  S.edges = (d.edges || []).map(e => ({ createdAt:td, updatedAt:td, ...e }));
-  S.anns  = (d.anns  || []).map(a => ({ hidden:false, createdAt:td, updatedAt:td, ...a }));
+  S.nodes = records(d.nodes).filter(hasId).map(n => {
+    const node = common({ createdAt:td, updatedAt:td, ...n }, 'name');
+    node.x = coordinate(n.x); node.y = coordinate(n.y); node.r = 34;
+    if (n.kind !== undefined && !['goal', 'problem', 'result'].includes(n.kind)) delete node.kind;
+    if (n.type !== undefined && typeof n.type !== 'string') delete node.type;
+    if (!Number.isSafeInteger(n.num) && !(typeof n.num === 'string' && /^\d+$/.test(n.num))) delete node.num;
+    return node;
+  });
+  const nodeIds = new Set(S.nodes.map(n => n.id));
+  S.edges = records(d.edges).filter(e => hasId(e) && nodeIds.has(e.from) && (e.to == null || nodeIds.has(e.to))).map(e => {
+    const edge = optionalCoordinates(common({ createdAt:td, updatedAt:td, ...e }, 'name'), ['cx', 'cy', 'dx', 'dy']);
+    if (!Object.hasOwn(STATUS, typeof e.status === 'string' ? e.status : '')) edge.status = 'pending';
+    if (e.score !== undefined && (!Number.isInteger(e.score) || e.score < 0 || e.score > 100)) delete edge.score;
+    if (!e.to){ edge.to = null; edge.dx ??= 0; edge.dy ??= 0; }
+    return edge;
+  });
+  const edgeIds = new Set(S.edges.map(e => e.id));
+  S.anns = records(d.anns).filter(a => hasId(a) && record(a.target) && (
+    a.target.kind === 'canvas' || (a.target.kind === 'node' && nodeIds.has(a.target.id))
+    || (a.target.kind === 'edge' && edgeIds.has(a.target.id))
+  )).map(a => optionalCoordinates(common({ hidden:false, createdAt:td, updatedAt:td, ...a }, 'text'), ['x', 'y', 'dx', 'dy']));
   const cc = clampCounters(c, S.nodes, S.edges, S.anns);
   S.nextNum = cc.nextNum; S.nextEdge = cc.nextEdge; S.nextAnn = cc.nextAnn;
   S.nextNodeName = cc.nextNodeName; S.nextEdgeName = cc.nextEdgeName; S.nextRouteName = cc.nextRouteName;
@@ -174,7 +214,8 @@ function acceptMapDocument(document, source='import'){
   applyName();
   if (isPhoneScreen()) renderNow(); else render();
   renderPanel();
-  if (!applyPhoneView(previousView, source, prepared.document)){
+  const { mapId, mapDir } = prepared.document;
+  if (!applyPhoneView(previousView, source, { mapId:typeof mapId === 'string' ? mapId : undefined, mapDir:typeof mapDir === 'string' ? mapDir : undefined })){
     if (prepared.document.view) applyView(); else fitView();
   }
   syncBadge();

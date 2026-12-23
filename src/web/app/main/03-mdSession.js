@@ -50,7 +50,7 @@ function renderPanel(){
   const annsOf = (kind,id) => S.anns.filter(a => a.target.kind===kind && a.target.id===id);
   const annBlock = (kind,id) => {
     const list = annsOf(kind,id).map(a => `
-      <div class="annitem" data-ann="${a.id}">
+      <div class="annitem" data-ann="${esc(a.id)}">
         <span class="txt" style="${a.hidden?'opacity:.45':''}">${esc(a.text)}</span>
         <span class="mini">
           <button data-act="toggle-ann" title="${a.hidden?'显示':'隐藏'}">${a.hidden?I.eyeoff:I.eye}</button>
@@ -58,7 +58,7 @@ function renderPanel(){
         </span>
       </div>`).join('');
     return field('标注', list || '<div class="v" style="color:var(--muted);cursor:default">—</div>')
-      + `<button class="addline" data-act="add-ann" data-kind="${kind}" data-id="${id}">${I.ann} 添加标注</button>`;
+      + `<button class="addline" data-act="add-ann" data-kind="${kind}" data-id="${esc(id)}">${I.ann} 添加标注</button>`;
   };
 
   if (S.sel.kind === 'node'){
@@ -80,12 +80,12 @@ function renderPanel(){
       annBlock('node', n.id) +
       (!S.routes.some(r => r.source === n.id) && curStatus === 'problem'
         ? `<button class="addline" data-act="promote">${I.route} 从此问题建立路线</button>` : '') +
-      (S.showNums ? `<div class="pnum">编号 #${n.num}</div>` : '');
+      (S.showNums ? `<div class="pnum">编号 #${esc(n.num ?? '')}</div>` : '');
   } else {
     const e = edgeById(S.sel.id); if (!e){ S.sel=null; p.classList.remove('on'); return; }
     const st = STATUS[e.status];
     title.innerHTML = `<span class="swatch" style="background:${st.color}"></span>方案`;
-    const seg = `<div class="seg" data-edge="${e.id}">
+    const seg = `<div class="seg" data-edge="${esc(e.id)}">
       ${['success','failed','pending'].map(s =>
         `<button class="${e.status===s?'on':''}" data-status="${s}">
           <span class="pip ${s==='success'?'s':s==='failed'?'f':'p'}"></span>${STATUS[s].label}</button>`).join('')}
@@ -106,7 +106,7 @@ function renderPanel(){
       (window.LiveDotCloud?.active ? '' : field('Markdown', `<div class="v link" data-act="open-md">${I.md}<span class="mono">${esc(e.md)}</span>${I.ext}</div>`)) +
       annBlock('edge', e.id) +
       `<button class="addline" data-act="toggle-archive">${e.archived ? '取消归档（恢复显示）' : '归档此方案（弱化显示，不删数据）'}</button>` +
-      (S.showNums ? `<div class="pnum">编号 #${e.id.slice(1)}</div>` : '');
+      (S.showNums ? `<div class="pnum">编号 #${esc(e.id.slice(1))}</div>` : '');
   }
 }
 

@@ -345,6 +345,7 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
             await saved(page);
             await visible(note(page, '尺寸测试已保存'));
             assert.equal(page.url(), largeUrl);
+            assert.equal(JSON.parse(updateResponse.request().postData()).document.nodes[0].fixturePayload, padding);
             console.log(`${width} large importBytes=${buffer.length} saveRequestBytes=${savedBytes} importMs=${importMs} saveMs=${saveMs} reopenMs=${Math.round(performance.now() - reopenStart)}`);
             await finish(page, stage);
 
