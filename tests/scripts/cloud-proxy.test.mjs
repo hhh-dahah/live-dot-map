@@ -88,7 +88,7 @@ function sendRawHttpRequest(port, rawPath, method = 'GET') {
   });
 }
 
-test('转发状态码、查询串、方法、响应体，并逐条保留多个 Set-Cookie', async (t) => {
+test('转发状态码、查询串、方法、响应体，只保留会话 Set-Cookie', async (t) => {
   const backend = await createMockBackend(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -131,9 +131,8 @@ test('转发状态码、查询串、方法、响应体，并逐条保留多个 S
   assert.equal(resp.headers.get('x-backend-echo'), 'ok');
 
   const cookies = resp.headers.getSetCookie();
-  assert.equal(cookies.length, 2);
+  assert.equal(cookies.length, 1);
   assert.match(cookies[0], /^ldm_session=tok123/);
-  assert.match(cookies[1], /^ldm_extra=val456/);
 
   const data = await resp.json();
   assert.equal(data.error.code, 'VERSION_CONFLICT');
@@ -144,6 +143,41 @@ test('转发状态码、查询串、方法、响应体，并逐条保留多个 S
     baseVersion: 1,
     document: { title: 't' },
   });
+});
+
+test('函数和本地转发丢弃非会话 Cookie，重复会话 Set-Cookie 返回无 Cookie 的统一 502', { timeout: 10_000 }, async (t) => {
+  const session = 'ldm_session=; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Max-Age=0; Path=/';
+  const unrelated = ['ldm_session_extra=x; Path=/', 'other=x; Path=/'];
+  const backend = await createMockBackend((req, res) => {
+    const cookies = req.url.endsWith('/duplicate') ? [...unrelated, session, 'ldm_session=new; Path=/']
+      : req.url.endsWith('/one') ? [...unrelated, session] : unrelated;
+    res.setHeader('set-cookie', cookies);
+    res.end(req.headers.cookie ?? '');
+  });
+  t.after(() => backend.close());
+  const env = { LDM_BACKEND_URL: backend.url, LDM_PROXY_SECRET: TEST_SECRET };
+  const dev = createCloudDevServer({ staticDir: import.meta.dirname, env });
+  await new Promise(resolve => dev.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => dev.close(resolve)));
+  const headers = { cookie: 'other=x; ldm_session=fixture; ldm_session_extra=y' };
+  for (const scenario of ['duplicate', 'one', 'none']) {
+    const path = '/api/' + scenario;
+    for (const response of [
+      await onRequest({ request: new Request('http://localhost' + path, { headers }), env }),
+      await fetch(`http://127.0.0.1:${dev.address().port}${path}`, { headers, signal: AbortSignal.timeout(2500) }),
+    ]) {
+      assert.equal(response.status, scenario === 'duplicate' ? 502 : 200, scenario);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(response.headers.getSetCookie(), scenario === 'one' ? [session] : []);
+      if (scenario === 'duplicate') {
+        assert.deepEqual(await response.json(), {
+          error: { code: 'BACKEND_UNAVAILABLE', message: '后端服务暂时不可用，请稍后重试' },
+        });
+      } else {
+        assert.equal(await response.text(), 'ldm_session=fixture');
+      }
+    }
+  }
 });
 
 test('204 无响应体正常透传且保留 Set-Cookie', async (t) => {
@@ -186,7 +220,7 @@ test('请求头白名单严格生效，伪造的 X-LDM-* 头全部丢弃', async
     headers: {
       accept: 'application/json',
       'content-type': 'application/json',
-      cookie: 'ldm_session=sess1',
+      cookie: 'ldm_session=sess1; other=x',
       'x-ldm-request': '1',
       // 以下头必须全部丢弃或覆盖
       'x-ldm-proxy-secret': 'forged-secret',
@@ -487,11 +521,11 @@ test('cloud-dev HTTP 服务同时提供静态网页并安全转发 /api/* 与拦
   assert.equal(indexResp.statusCode, 200);
   assert.equal(indexResp.body, '<html>ok</html>');
 
-  // /api/* 转发并保留多 Cookie
+  // /api/* 转发，非会话 Cookie 不转发
   const apiResp = await sendRawHttpRequest(port, '/api/health?ping=1');
   assert.equal(apiResp.statusCode, 200);
   assert.equal(apiResp.headers['cache-control'], 'no-store');
-  assert.deepEqual(apiResp.headers['set-cookie'], ['a=1; Path=/', 'b=2; Path=/']);
+  assert.equal(apiResp.headers['set-cookie'], undefined);
   const apiData = JSON.parse(apiResp.body);
   assert.equal(apiData.url, '/api/health?ping=1');
   assert.equal(apiData.hasSecret, true);

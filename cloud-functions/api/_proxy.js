@@ -28,6 +28,7 @@ const SKIPPED_RESPONSE_HEADERS = new Set([
 ]);
 
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+const SESSION_COOKIE = /^ldm_session=/;
 
 /**
  * 统一构造符合接口约定的 JSON 错误响应，禁止携带内部地址或堆栈信息。
@@ -198,7 +199,10 @@ export function buildUpstreamHeaders(incomingHeaders, proxySecret, clientIp) {
   const headers = new Headers();
   if (incomingHeaders && typeof incomingHeaders.get === 'function') {
     for (const name of ALLOWED_REQUEST_HEADERS) {
-      const value = incomingHeaders.get(name);
+      let value = incomingHeaders.get(name);
+      if (name === 'cookie' && value !== null) {
+        value = value.split(';').map(part => part.trim()).filter(part => SESSION_COOKIE.test(part)).join('; ') || null;
+      }
       if (value !== null) {
         headers.set(name, value);
       }
@@ -286,14 +290,14 @@ function getSetCookies(headers) {
       return raw['set-cookie'];
     }
   }
-  const single = headers.get?.('set-cookie');
-  return single ? [single] : [];
+  const combined = headers.get?.('set-cookie');
+  // A comma inside Expires is followed by a date, not another cookie pair.
+  return combined ? combined.split(/,\s*(?=[!#$%&'*+\-.^_`|~\w]+=)/) : [];
 }
 
-/**
- * 复制后端响应头并逐条保留多个 Set-Cookie，强制附带 Cache-Control: no-store。
- */
 export function copyDownstreamHeaders(backendHeaders) {
+  const sessions = getSetCookies(backendHeaders).filter(cookie => SESSION_COOKIE.test(cookie.trimStart()));
+  if (sessions.length > 1) throw new Error('Multiple upstream session cookies');
   const headers = new Headers();
   if (backendHeaders && typeof backendHeaders.forEach === 'function') {
     backendHeaders.forEach((value, key) => {
@@ -302,9 +306,7 @@ export function copyDownstreamHeaders(backendHeaders) {
       }
     });
   }
-  for (const cookie of getSetCookies(backendHeaders)) {
-    headers.append('set-cookie', cookie);
-  }
+  if (sessions.length === 1) headers.set('set-cookie', sessions[0]);
   headers.set('cache-control', 'no-store');
   return headers;
 }
