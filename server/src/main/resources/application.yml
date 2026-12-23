@@ -1,0 +1,50 @@
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+  error:
+    include-stacktrace: never
+    include-message: never
+    include-binding-errors: never
+    include-exception: false
+  tomcat:
+    max-swallow-size: 512KB
+
+spring:
+  application:
+    name: livedotmap-server
+  jmx:
+    enabled: false
+  lifecycle:
+    timeout-per-shutdown-phase: 15s
+  datasource:
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+    hikari:
+      pool-name: ldm-pool
+      maximum-pool-size: 5
+      minimum-idle: 0
+      # TiDB Cloud Starter idle disconnect is 340s; keep lifetimes well below 5 min (300s) and 340s.
+      max-lifetime: 270000
+      idle-timeout: 240000
+      keepalive-time: 180000
+      connection-timeout: 15000
+      validation-timeout: 5000
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+      encoding: UTF-8
+      continue-on-error: false
+  jackson:
+    default-property-inclusion: always
+
+ldm:
+  proxy-secret: ${LDM_PROXY_SECRET:}
+  cookie-secure: ${LDM_COOKIE_SECURE:true}
+
+logging:
+  level:
+    root: INFO
+    org.springframework.security: WARN
+    org.springframework.jdbc: WARN
