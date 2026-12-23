@@ -347,6 +347,92 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
             assert.equal(page.url(), largeUrl);
             console.log(`${width} large importBytes=${buffer.length} saveRequestBytes=${savedBytes} importMs=${importMs} saveMs=${saveMs} reopenMs=${Math.round(performance.now() - reopenStart)}`);
             await finish(page, stage);
+
+            stage = '10-cross-tab-logout';
+            await go(page, mapUrl);
+            await saved(page);
+            const stale = await ctx.newPage();
+            await go(stale, mapUrl);
+            await saved(stale);
+            const logoutList = await ctx.newPage();
+            await go(logoutList, maps);
+            await mapsReady(logoutList);
+            await addNote(page, '退出测试的云端基线', 124, 678);
+            await saved(page);
+            await addNote(stale, '退出时丢弃的内容', 176, 720);
+            await visible(stale.locator('#cloud-bar[data-state=conflict]'));
+            const draftKey = await stale.evaluate(() => {
+              const prefix = 'ldm-cloud-draft:v1:';
+              const key = Object.keys(localStorage).find(k => k.startsWith(prefix));
+              if (!key) return null;
+              localStorage.setItem(`${prefix}unrelated:untouched`, '{"mapId":"untouched"}');
+              return key;
+            });
+            assert.ok(draftKey, 'Conflict should persist a draft before logout');
+            await hit(button(logoutList, '退出'));
+            const dialog = logoutList.getByRole('dialog', { name: '有未保存的内容，确定退出吗？' });
+            await expect(dialog).toContainText('1 张地图');
+            await shot(logoutList, '10-logout-confirm');
+            await hit(button(logoutList, '先不退出'));
+            await expect(dialog).toBeHidden();
+            assert.equal(await stale.evaluate(key => Boolean(localStorage.getItem(key)), draftKey), true);
+            // Remove the persisted copy to exercise the still-dirty tab independently.
+            await stale.evaluate(key => localStorage.removeItem(key), draftKey);
+            await page.evaluate(() => {
+              const fetchOriginal = window.fetch;
+              const held = new Promise(resolve => { window.releaseSave = resolve; });
+              window.fetch = async (url, options) => {
+                const result = await fetchOriginal(url, options);
+                if (options?.method !== 'PUT') return result;
+                const text = await result.text();
+                window.saveReplyHeld = true;
+                await held;
+                window.saveReplyReleased = true;
+                return new Response(text, { status: result.status, headers: result.headers });
+              };
+            });
+            await addNote(page, '退出前已到达云端', 170, 620);
+            await page.waitForFunction(() => window.saveReplyHeld);
+            await hit(button(logoutList, '退出'));
+            await expect(dialog).toContainText('1 张地图');
+            const logoutResponse = response(logoutList, 'POST', /^\/api\/auth\/logout$/, 204);
+            await hit(button(logoutList, '清除暂存并退出'));
+            await logoutResponse;
+            await visible(logoutList.locator('#login-title'));
+            await visible(stale.locator('#cloud-bar[data-state=auth]'));
+            await visible(page.locator('#cloud-bar[data-state=auth]'));
+            await page.evaluate(() => window.releaseSave());
+            await page.waitForFunction(() => window.saveReplyReleased);
+            await expect(page.locator('#cloud-bar')).toHaveAttribute('data-state', 'auth');
+            await shot(stale, '10-logout-active-tab');
+            const requests = [];
+            stale.on('request', req => {
+              if (mapApi.test(new URL(req.url()).pathname) && req.method() !== 'GET') requests.push(req.method());
+            });
+            await signIn(logoutList, other);
+            await mapsReady(logoutList);
+            await addNote(stale, '换账号后旧页面不保存', 210, 660);
+            await hit(button(logoutList, '退出'));
+            await visible(logoutList.locator('#login-title'));
+            assert.deepEqual(requests, []);
+            const drafts = await stale.evaluate(key => [
+              localStorage.getItem(key),
+              localStorage.getItem('ldm-cloud-draft:v1:unrelated:untouched') !== null,
+            ], draftKey);
+            assert.deepEqual(drafts, [null, true]);
+            await hit(button(stale, '重新登录'));
+            await visible(stale.locator('#login-title'));
+            await signIn(stale);
+            await saved(stale);
+            await expect(note(stale, '退出时丢弃的内容')).toHaveCount(0);
+            const savedAfterLogin = response(stale, 'PUT', mapApi, 200);
+            await addNote(stale, '同账号重登后保存', 200, 620);
+            await savedAfterLogin;
+            await saved(stale);
+            await stale.reload();
+            await saved(stale);
+            await visible(note(stale, '同账号重登后保存'));
+            await finish(stale, stage);
           } catch (error) {
             if (page) await shot(page, `${stage}-failed`).catch(() => {});
             console.error(`${width} FAIL ${stage}`);

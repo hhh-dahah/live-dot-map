@@ -11,8 +11,8 @@ import { parseImportedMapText } from '../utils/importMap.js';
 import { formatUpdatedTime } from '../utils/formatTime.js';
 import { validateMapTitle } from '../utils/validation.js';
 import {
-  clearCloudDrafts,
-  countCloudDrafts,
+  countCloudUnsaved,
+  discardCloudSession,
   listCloudDrafts,
   removeCloudDraft,
 } from '../../../web/cloud-draft.mjs';
@@ -334,7 +334,7 @@ async function confirmDelete() {
 }
 
 function onLogoutClick() {
-  const count = user.value?.id ? countCloudDrafts(user.value.id) : 0;
+  const count = user.value?.id ? countCloudUnsaved(user.value.id) : 0;
   if (count > 0) {
     logoutDraftCount.value = count;
     logoutOpen.value = true;
@@ -350,6 +350,7 @@ function closeLogoutDialog() {
 
 async function performLogout() {
   if (logoutSubmitting.value) return;
+  const userId = user.value?.id;
   logoutSubmitting.value = true;
   actionError.value = '';
   try {
@@ -362,8 +363,8 @@ async function performLogout() {
       return;
     }
   }
-  if (user.value?.id) {
-    clearCloudDrafts(user.value.id);
+  if (userId) {
+    discardCloudSession(userId);
   }
   logoutSubmitting.value = false;
   logoutOpen.value = false;

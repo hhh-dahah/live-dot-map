@@ -3,6 +3,8 @@
 从仓库根目录运行。需要现有锁定依赖、Chrome、JDK 17、已启动的
 `127.0.0.1:3307/livedotmap`、已打包的 `server/target/livedotmap-server.jar`
 和 `npm run build:edgeone` 生成的静态文件。不要使用 `livedotmap_test`。
+连续验收可使用 `livedotmap_preview_<12 位十六进制字符>` 的独立本地数据库，
+避免共用 `livedotmap` 的注册限次窗口。
 
 ```powershell
 $env:JAVA_HOME = '<JDK 17 目录>'
@@ -18,6 +20,7 @@ node --test tests/e2e/cloud-preview-real.mjs
 
 脚本自行在回环地址启动 Java（8080）和本地转发（8788）；这两个端口须空闲。
 Chrome 仅把 `preview.ldm.test` 解析到本机，以正常触发线上 UI，不改系统 DNS，
-不拦截或模拟业务请求。测试操作由页面发起，脚本只观察响应。数据库辅助程序
+不拦截或模拟业务请求。测试操作由页面发起；退出用例暂缓将真实保存响应交给画布。
+数据库辅助程序
 仅对本次随机生成的账号制造会话过期，并在退出时清理该账号及关联数据。
 断电或强制中止进程可能绕开清理，不要在共享或正式数据库上运行。

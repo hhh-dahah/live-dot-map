@@ -1,4 +1,85 @@
 export const CLOUD_DRAFT_PREFIX = 'ldm-cloud-draft:v1:';
+const LOGOUT_PREFIX = 'ldm-cloud-logout:v1:';
+const DIRTY_PREFIX = 'ldm-cloud-unsaved:v1:';
+
+function keysWithPrefix(prefix, store) {
+  const keys = [];
+  for (let i = 0; i < store.length; i += 1) {
+    const key = store.key(i);
+    if (key?.startsWith(prefix)) keys.push(key);
+  }
+  return keys;
+}
+
+export function cloudLogoutKey(userId) {
+  return LOGOUT_PREFIX + encodeURIComponent(String(userId));
+}
+
+export function snapshotCloudLogouts() {
+  const store = resolveStorage();
+  try {
+    return new Map(keysWithPrefix(LOGOUT_PREFIX, store).map(key => [key, store.getItem(key)]));
+  } catch {
+    return new Map();
+  }
+}
+
+export function cloudLogoutChanged(userId, snapshot) {
+  const key = cloudLogoutKey(userId);
+  const store = resolveStorage();
+  try {
+    return Boolean(store) && store.getItem(key) !== (snapshot.get(key) ?? null);
+  } catch {
+    return false;
+  }
+}
+
+function dirtyPrefix(userId) {
+  return DIRTY_PREFIX + encodeURIComponent(String(userId)) + ':';
+}
+
+export function markCloudUnsaved(userId, tabId, mapId, unsaved) {
+  if (!userId) return;
+  const store = resolveStorage();
+  const key = dirtyPrefix(userId) + tabId;
+  try {
+    if (unsaved) store?.setItem(key, mapId);
+    else store?.removeItem(key);
+  } catch {
+    /* The draft and its save status are managed separately. */
+  }
+}
+
+export function countCloudUnsaved(userId) {
+  const maps = new Set(listCloudDrafts(userId).map(draft => draft.mapId));
+  const store = resolveStorage();
+  try {
+    for (const key of keysWithPrefix(dirtyPrefix(userId), store)) {
+      const mapId = store.getItem(key);
+      if (mapId) maps.add(mapId);
+    }
+  } catch {
+    /* Return any drafts already counted. */
+  }
+  return maps.size;
+}
+
+export function discardCloudSession(userId) {
+  if (!userId) return;
+  const store = resolveStorage();
+  try {
+    const nonce = globalThis.crypto.getRandomValues(new Uint32Array(4)).join('-');
+    store?.setItem(cloudLogoutKey(userId), nonce);
+  } catch {
+    /* Continue removing drafts if storage is full. */
+  }
+  clearCloudDrafts(userId);
+  try {
+    for (const key of store ? keysWithPrefix(dirtyPrefix(userId), store) : []) store.removeItem(key);
+  } catch {
+    /* Storage may no longer be available. */
+  }
+}
 
 function resolveStorage(storage) {
   if (storage !== undefined) return storage;
@@ -136,5 +217,9 @@ if (typeof globalThis.window !== 'undefined') {
     listCloudDrafts,
     countCloudDrafts,
     clearCloudDrafts,
+    cloudLogoutKey,
+    snapshotCloudLogouts,
+    cloudLogoutChanged,
+    markCloudUnsaved,
   };
 }

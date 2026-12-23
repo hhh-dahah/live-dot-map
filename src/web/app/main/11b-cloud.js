@@ -16,6 +16,13 @@ const LiveDotCloud = (() => {
   const MAX_UNACKED_HASHES = 8;
   const CLOUD_ID_PARAM = new URLSearchParams(location.search).get('cloud');
   const ENTRY_MAP_ID = typeof CLOUD_ID_PARAM === 'string' ? CLOUD_ID_PARAM.trim() : '';
+  const tabId = stateTabId();
+  let logoutSnapshot;
+  const requests = new Set();
+
+  function stateTabId(){
+    return globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
+  }
 
   const state = {
     entry: !practiceMode && ENTRY_MAP_ID.length > 0,
@@ -42,6 +49,7 @@ const LiveDotCloud = (() => {
     unackedHashes: new Set(),
     draftFailed: false,
     skipLeaveGuard: false,
+    loggedOut: false,
     currentConflictDoc: null,
     listenersBound: false,
     barDismissedKey: '',
@@ -125,6 +133,28 @@ const LiveDotCloud = (() => {
     state.renameError = '';
   }
 
+  function publishUnsaved(){
+    sharedDraft?.markCloudUnsaved(state.userId, tabId, state.mapId, hasUnsavedChanges());
+  }
+
+  function checkExplicitLogout(){
+    if (state.loggedOut) return true;
+    if (!state.userId || !logoutSnapshot || !sharedDraft.cloudLogoutChanged(state.userId, logoutSnapshot)) return false;
+    state.loggedOut = true;
+    state.skipLeaveGuard = true;
+    state.halted = 'auth';
+    state.draftFailed = false;
+    state.currentConflictDoc = null;
+    clearSaveTimer();
+    clearRetryTimer();
+    resetRenameState();
+    for (const controller of requests) controller.abort();
+    closeModal();
+    state.status = 'auth';
+    setCloudStatus('auth', STATUS_META.auth[1]);
+    return true;
+  }
+
   function draftKeyFor(userId, mapId){
     return sharedDraft.draftKeyFor(userId, mapId);
   }
@@ -134,7 +164,7 @@ const LiveDotCloud = (() => {
   }
 
   function writeDraft(doc, override){
-    if (!state.userId || !state.mapId || !doc || typeof doc !== 'object') return false;
+    if (checkExplicitLogout() || !state.userId || !state.mapId || !doc || typeof doc !== 'object') return false;
     return sharedDraft.writeDraft({
       userId: state.userId,
       mapId: state.mapId,
@@ -148,13 +178,14 @@ const LiveDotCloud = (() => {
 
   function persistDraft(doc, override){
     const ok = writeDraft(doc, override);
+    if (state.loggedOut) return false;
     state.draftFailed = !ok;
     if (!ok) state.barDismissedKey = '';
     return ok;
   }
 
   function clearDraft(userId = state.userId, mapId = state.mapId){
-    if (!userId || !mapId) return;
+    if (checkExplicitLogout() || !userId || !mapId) return;
     sharedDraft.removeDraft(userId, mapId);
     if (userId === state.userId && mapId === state.mapId) state.draftFailed = false;
   }
@@ -245,6 +276,7 @@ const LiveDotCloud = (() => {
   }
 
   async function apiFetch(path, options = {}){
+    if (checkExplicitLogout()) throw new Error();
     const method = (options.method || 'GET').toUpperCase();
     const headers = { Accept: 'application/json' };
     if (method !== 'GET') headers['X-LDM-Request'] = '1';
@@ -261,6 +293,7 @@ const LiveDotCloud = (() => {
       ? options.timeoutMs
       : REQUEST_TIMEOUT_MS;
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    if (controller) requests.add(controller);
     let timedOut = false;
     const timer = controller ? setTimeout(() => {
       timedOut = true;
@@ -289,8 +322,10 @@ const LiveDotCloud = (() => {
           try{ json = JSON.parse(text); }catch{ json = null; parseError = true; }
         }
       }
+      if (checkExplicitLogout()) throw new Error();
       return { ok: resp.ok, status: resp.status, body: json, retryAfterMs, parseError };
     }catch(err){
+      checkExplicitLogout();
       if (timedOut){
         const timeoutErr = new Error('请求超时');
         timeoutErr.isTimeout = true;
@@ -298,6 +333,7 @@ const LiveDotCloud = (() => {
       }
       throw err;
     }finally{
+      requests.delete(controller);
       if (timer) clearTimeout(timer);
     }
   }
@@ -309,6 +345,7 @@ const LiveDotCloud = (() => {
   function hasUnsavedChanges(){
     if (!state.active || state.skipLeaveGuard) return false;
     return state.dirtySeq > state.savedSeq
+      || state.status === 'dirty'
       || state.inFlight
       || state.saveTimer !== 0
       || state.retryTimer !== 0
@@ -363,8 +400,9 @@ const LiveDotCloud = (() => {
   };
 
   function setCloudStatus(nextStatus, detail = ''){
+    if (state.loggedOut && nextStatus !== 'auth') return;
     state.status = nextStatus;
-    state.detail = String(detail || '');
+    state.detail = state.loggedOut ? STATUS_META.auth[1] : String(detail || '');
     const { dot, label } = ensureStatusElements();
     const meta = STATUS_META[nextStatus] || ['var(--warn)', '未知状态'];
     dot.style.background = meta[0];
@@ -372,6 +410,7 @@ const LiveDotCloud = (() => {
     dot.title = state.detail ? `${meta[1]}：${state.detail}` : meta[1];
     label.title = dot.title;
     label.setAttribute('aria-label', '状态：' + meta[1]);
+    publishUnsaved();
     renderCloudBar();
   }
 
@@ -382,6 +421,10 @@ const LiveDotCloud = (() => {
   }
 
   function goToLoginWithDraft(){
+    if (checkExplicitLogout()){
+      goTo(loginUrl());
+      return true;
+    }
     let doc;
     try{
       doc = safeSerializeCurrent();
@@ -402,6 +445,7 @@ const LiveDotCloud = (() => {
     clearRetryTimer();
     clearRenameRetryTimer();
     state.skipLeaveGuard = true;
+    publishUnsaved();
     goTo(loginUrl());
     return true;
   }
@@ -656,7 +700,7 @@ const LiveDotCloud = (() => {
   }
 
   function tryImmediateResumeRetry(){
-    if (!state.active || state.skipLeaveGuard || state.halted || state.inFlight) return;
+    if (checkExplicitLogout() || !state.active || state.skipLeaveGuard || state.halted || state.inFlight) return;
     if (!hasPendingChanges()) return;
     if (state.lastRetryStatus === 429 && state.nextRetryAt && Date.now() < state.nextRetryAt) return;
     clearRetryTimer();
@@ -668,6 +712,12 @@ const LiveDotCloud = (() => {
   function bindGlobalListeners(){
     if (state.listenersBound) return;
     state.listenersBound = true;
+    window.addEventListener('storage', event => {
+      if (state.userId && event.key === sharedDraft.cloudLogoutKey(state.userId)) checkExplicitLogout();
+    });
+    window.addEventListener('pageshow', () => {
+      if (!checkExplicitLogout()) publishUnsaved();
+    });
 
     window.addEventListener('online', () => {
       tryImmediateResumeRetry();
@@ -675,7 +725,7 @@ const LiveDotCloud = (() => {
     });
 
     const handleLeaveAttempt = () => {
-      if (!state.active || state.skipLeaveGuard) return;
+      if (checkExplicitLogout() || !state.active || state.skipLeaveGuard) return;
       if (state.dirtySeq <= state.savedSeq && !state.inFlight && state.saveTimer === 0 && state.retryTimer === 0) return;
 
       let doc;
@@ -732,13 +782,17 @@ const LiveDotCloud = (() => {
       if (document.visibilityState === 'hidden'){
         handleLeaveAttempt();
       } else if (document.visibilityState === 'visible'){
+        if (checkExplicitLogout()) return;
         tryImmediateResumeRetry();
         tryImmediateResumeRename();
       }
     });
-    window.addEventListener('pagehide', handleLeaveAttempt);
+    window.addEventListener('pagehide', () => {
+      handleLeaveAttempt();
+      sharedDraft.markCloudUnsaved(state.userId, tabId, state.mapId, false);
+    });
     window.addEventListener('beforeunload', ev => {
-      if (!state.active || state.skipLeaveGuard) return;
+      if (checkExplicitLogout() || !state.active || state.skipLeaveGuard) return;
       if (hasUnsavedChanges()){
         try{
           const ok = persistDraft(safeSerializeCurrent());
@@ -757,7 +811,7 @@ const LiveDotCloud = (() => {
   }
 
   function scheduleSave(){
-    if (!state.active || state.skipLeaveGuard) return;
+    if (checkExplicitLogout() || !state.active || state.skipLeaveGuard) return;
     if (state.halted === 'conflict'){
       state.dirtySeq += 1;
       try{ persistDraft(safeSerializeCurrent()); }catch{ state.draftFailed = true; state.barDismissedKey = ''; }
@@ -1049,6 +1103,7 @@ const LiveDotCloud = (() => {
   }
 
   async function resolveLoadLatest(){
+    if (checkExplicitLogout()) return;
     const ok = await confirmDialog({
       title: '载入云端最新版？',
       body: '载入云端最新版会丢弃你当前未保存的本地改动，确定继续吗？',
@@ -1056,7 +1111,7 @@ const LiveDotCloud = (() => {
       cancelLabel: '取消',
       danger: true,
     });
-    if (!ok) return;
+    if (!ok || checkExplicitLogout()) return;
 
     try{
       const res = await apiFetch(`/api/maps/${encodeURIComponent(state.mapId)}`);
@@ -1088,11 +1143,13 @@ const LiveDotCloud = (() => {
       setCloudStatus('saved', `已载入云端最新版 · 版本 ${state.version}`);
       toast('已载入云端最新版');
     }catch{
+      if (state.loggedOut) return;
       toast('网络异常，暂时无法读取云端最新版。');
     }
   }
 
   async function saveAsNewCloudMap(){
+    if (checkExplicitLogout()) return;
     let doc;
     try{
       doc = snapshotDocOnly(safeSerializeCurrent());
@@ -1136,9 +1193,11 @@ const LiveDotCloud = (() => {
       state.currentConflictDoc = null;
       state.skipLeaveGuard = true;
       state.status = 'saved';
+      publishUnsaved();
       toast('已另存为新云端地图');
       goTo(`/app.html?cloud=${encodeURIComponent(res.body.id)}`);
     }catch{
+      if (state.loggedOut) return;
       toast('网络异常，另存为新地图失败。');
     }
   }
@@ -1186,7 +1245,7 @@ const LiveDotCloud = (() => {
   }
 
   function tryImmediateResumeRename(){
-    if (!state.active || state.skipLeaveGuard || state.halted === 'auth' || state.renameInFlight) return;
+    if (checkExplicitLogout() || !state.active || state.skipLeaveGuard || state.halted === 'auth' || state.renameInFlight) return;
     if (state.pendingRenameTitle === null || state.renameRetryExhausted) return;
     if (state.renameLastRetryStatus === 429 && state.renameNextRetryAt && Date.now() < state.renameNextRetryAt) return;
     clearRenameRetryTimer();
@@ -1295,6 +1354,7 @@ const LiveDotCloud = (() => {
       }finally{
         state.renameInFlight = false;
         state.renamePromise = null;
+        publishUnsaved();
       }
     })();
     state.renamePromise = loop;
@@ -1302,11 +1362,12 @@ const LiveDotCloud = (() => {
   }
 
   function rename(newTitle){
-    if (!state.active || !state.mapId || state.skipLeaveGuard) return Promise.resolve();
+    if (checkExplicitLogout() || !state.active || !state.mapId || state.skipLeaveGuard) return Promise.resolve();
     const trimmed = String(newTitle || '').trim().slice(0, 80);
     if (!trimmed) return Promise.resolve();
     state.title = trimmed;
     state.pendingRenameTitle = trimmed;
+    publishUnsaved();
     state.renameRetryAttempts = 0;
     state.renameRetryExhausted = false;
     state.renameError = '';
@@ -1334,6 +1395,7 @@ const LiveDotCloud = (() => {
         {
           label: '丢弃暂存',
           onClick(){
+            if (checkExplicitLogout()) return;
             clearDraft();
             setCloudStatus('saved', `已加载云端地图 · 版本 ${state.version}`);
             toast('已丢弃本机暂存');
@@ -1343,6 +1405,7 @@ const LiveDotCloud = (() => {
           label: '恢复暂存改动',
           primary: true,
           onClick(){
+            if (checkExplicitLogout()) return;
             applyCloudDocument(draft.document, draft.title || cloudTitle);
             state.dirtySeq = 1;
             state.savedSeq = 0;
@@ -1355,13 +1418,14 @@ const LiveDotCloud = (() => {
   }
 
   async function boot(){
-    if (!state.entry) return;
+    if (!state.entry || checkExplicitLogout()) return;
     bindGlobalListeners();
     setCloudStatus('loading', '正在连接服务器，验证登录状态…');
     syncProjectPill();
 
     let slowHintShown = false;
     const slowTimer = setTimeout(() => {
+      if (checkExplicitLogout()) return;
       slowHintShown = true;
       setCloudStatus('loading', '正在连接服务器，请稍候…');
       showStateOverlay({
@@ -1401,11 +1465,13 @@ const LiveDotCloud = (() => {
     }
 
     // 1. 检查登录状态
+    logoutSnapshot ??= sharedDraft.snapshotCloudLogouts();
     let meRes;
     try{
       meRes = await apiFetch('/api/auth/me', { timeoutMs: BOOT_TIMEOUT_MS });
     }catch(err){
       stopSlowHint();
+      if (state.loggedOut) return;
       setCloudStatus('offline', err?.isTimeout ? '连接服务器超时，请检查网络或稍后重试。' : '无法连接服务器，请检查网络后重试。');
       showStateOverlay({
         title: '无法连接服务器',
@@ -1439,6 +1505,10 @@ const LiveDotCloud = (() => {
 
     state.userId = String(meRes.body.id);
     state.username = String(meRes.body.username || '');
+    if (checkExplicitLogout()){
+      stopSlowHint();
+      return;
+    }
 
     // 2. 读取云端地图
     setCloudStatus('loading', slowHintShown ? '正在连接服务器，请稍候…' : '正在连接服务器，读取云端地图…');
@@ -1447,6 +1517,7 @@ const LiveDotCloud = (() => {
       mapRes = await apiFetch(`/api/maps/${encodeURIComponent(state.mapId)}`, { timeoutMs: BOOT_TIMEOUT_MS });
     }catch(err){
       stopSlowHint();
+      if (state.loggedOut) return;
       setCloudStatus('offline', err?.isTimeout ? '读取云端地图超时，请稍后重试。' : '网络异常，无法读取云端地图。');
       showStateOverlay({
         title: '读取地图失败',

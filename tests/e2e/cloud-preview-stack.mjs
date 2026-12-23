@@ -25,8 +25,8 @@ export async function launchStack() {
   const { I1_ENV_FILE, JAVA_HOME } = process.env;
   assert.ok(I1_ENV_FILE && JAVA_HOME, 'Set I1_ENV_FILE and JAVA_HOME before running');
   const config = parseEnvFile(await readFile(I1_ENV_FILE, 'utf8'));
-  assert.ok(/^jdbc:mysql:\/\/127\.0\.0\.1:3307\/livedotmap(?:\?.*)?$/.test(config.SPRING_DATASOURCE_URL),
-    'Expected the local livedotmap database, never livedotmap_test');
+  assert.ok(/^jdbc:mysql:\/\/127\.0\.0\.1:3307\/livedotmap(?:_preview_[a-f0-9]{12})?(?:\?.*)?$/.test(config.SPRING_DATASOURCE_URL),
+    'Expected a local preview database, never livedotmap_test');
   assert.ok(config.LDM_PROXY_SECRET, 'Proxy configuration is required');
   const java = join(JAVA_HOME, 'bin/java.exe');
   const jarTool = join(JAVA_HOME, 'bin/jar.exe');
