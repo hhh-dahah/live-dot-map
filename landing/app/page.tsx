@@ -66,30 +66,25 @@ export default function Home() {
           </a>
         </div>
 
-        {/* 1. 共脑 #intro (only centered section; large brain diagram replaces small icon) */}
-        <section id="intro" className="band band-brain">
+        <section id="intro" className="band band-intro">
           <div className="container">
-            <h2 className="sec-title sec-title-brain">人与 AI，<br className="m-br" />一个大脑。</h2>
-
-            <figure className="brain-figure" id="brain-figure">
-              <picture id="brain-picture" className="brain-picture">
-                <source
-                  id="brain-source-m"
-                  media="(max-width: 720px)"
-                  srcSet="/assets/brain/brain-m-static.svg"
-                  data-once="/assets/brain/brain-m-once.svg"
-                  data-static="/assets/brain/brain-m-static.svg" />
-                <img
-                  id="brain-img"
-                  className="brain-svg"
-                  src="/assets/brain/brain-d-static.svg"
-                  data-once="/assets/brain/brain-d-once.svg"
-                  data-static="/assets/brain/brain-d-static.svg"
-                  alt="一个人和几个 AI 连着同一个大脑"
-                  width="1000"
-                  height="400"
-                  decoding="async" />
-              </picture>
+            <h2 className="sec-title sec-title-intro">人与 AI，<br className="m-br" />一份记忆。</h2>
+            <figure className="frame">
+              <figcaption className="frame-bar">
+                <span className="frame-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span className="frame-label"><svg className="frame-icon" viewBox="0 0 256 256" fill="none" stroke="currentColor" strokeWidth="18" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="32" y="48" width="192" height="128" rx="16"/><path d="M96 224h64"/><path d="M128 176v48"/></svg>Windows 版 · 实际操作</span>
+              </figcaption>
+              <div
+                className="evidence-slot"
+                data-evidence="S0"
+                data-src-d="/media/s0-d.mp4"
+                data-src-m="/media/s0-m.mp4"
+                data-poster-d="/media/s0-d.jpg"
+                data-poster-m="/media/s0-m.jpg"
+              >
+                <img className="clip-poster" alt="" aria-hidden="true" decoding="async" />
+                <video className="clip-video" muted loop playsInline webkit-playsinline="" preload="none" disablePictureInPicture disableRemotePlayback aria-label="录屏：人在地图上写下标注，GPT-6.2 Sol 读到标注，并把结论记进节点正文。"></video>
+              </div>
             </figure>
           </div>
         </section>
