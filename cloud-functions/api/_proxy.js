@@ -2,7 +2,8 @@
 // 严格遵循《接口约定.md》第 2、5、6 节。
 
 export const MAX_REQUEST_BODY_BYTES = 2_621_440; // 2.5 MiB
-export const DEFAULT_TIMEOUT_MS = 60_000; // 容忍 Java 冷启动
+export const MAX_RESPONSE_BODY_BYTES = 4 * 1024 * 1024;
+export const DEFAULT_TIMEOUT_MS = 55_000;
 
 export const ALLOWED_REQUEST_HEADERS = Object.freeze([
   'content-type',
@@ -214,8 +215,8 @@ export function buildUpstreamHeaders(incomingHeaders, proxySecret, clientIp) {
 /**
  * 按字节流读取请求体，一旦超过上限立即取消并返回 tooLarge: true。
  */
-export async function readBoundedBody(request, maxBytes = MAX_REQUEST_BODY_BYTES) {
-  const declaredLen = request.headers.get('content-length');
+export async function readBoundedBody(request, maxBytes = MAX_REQUEST_BODY_BYTES, checkDeclaredLength = true) {
+  const declaredLen = checkDeclaredLength ? request.headers.get('content-length') : null;
   if (declaredLen !== null) {
     const trimmed = declaredLen.trim();
     if (/^\d+$/.test(trimmed)) {
@@ -356,28 +357,36 @@ export async function forwardApiRequest(context, options = {}) {
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-  let backendResponse;
+  let onAbort;
   try {
-    backendResponse = await fetchImpl(built.targetUrl, {
-      method,
-      headers: upstreamHeaders,
-      body,
-      redirect: 'manual',
-      signal: controller.signal,
+    const aborted = new Promise((_, reject) => {
+      onAbort = () => reject(controller.signal.reason);
+      controller.signal.addEventListener('abort', onAbort, { once: true });
     });
+    const complete = async () => {
+      const backendResponse = await fetchImpl(built.targetUrl, {
+        method,
+        headers: upstreamHeaders,
+        body,
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      controller.signal.throwIfAborted();
+      const nullBody = method === 'HEAD' || NULL_BODY_STATUSES.has(backendResponse.status);
+      const buffered = nullBody ? null : await readBoundedBody(backendResponse, MAX_RESPONSE_BODY_BYTES, false);
+      if (buffered?.tooLarge) throw new Error('Upstream response is too large');
+      return new Response(buffered?.body ?? null, {
+        status: backendResponse.status,
+        statusText: backendResponse.statusText,
+        headers: copyDownstreamHeaders(backendResponse.headers),
+      });
+    };
+    return await Promise.race([aborted, complete()]);
   } catch {
+    controller.abort();
     return jsonErrorResponse(502, 'BACKEND_UNAVAILABLE', '后端服务暂时不可用，请稍后重试');
   } finally {
     clearTimeout(timer);
+    controller.signal.removeEventListener('abort', onAbort);
   }
-
-  const downstreamHeaders = copyDownstreamHeaders(backendResponse.headers);
-  const nullBody = method === 'HEAD' || NULL_BODY_STATUSES.has(backendResponse.status);
-
-  return new Response(nullBody ? null : backendResponse.body, {
-    status: backendResponse.status,
-    statusText: backendResponse.statusText,
-    headers: downstreamHeaders,
-  });
 }

@@ -8,6 +8,8 @@ import onRequest from '../../cloud-functions/api/[[default]].js';
 import {
   forwardApiRequest,
   MAX_REQUEST_BODY_BYTES,
+  MAX_RESPONSE_BODY_BYTES,
+  DEFAULT_TIMEOUT_MS,
 } from '../../cloud-functions/api/_proxy.js';
 import {
   createCloudDevServer,
@@ -29,6 +31,41 @@ function createMockBackend(handler) {
     });
   });
 }
+
+test('响应体超时、中途断开与超限时，函数和本地转发均完整返回 502', { timeout: 10_000 }, async (t) => {
+  assert.equal(DEFAULT_TIMEOUT_MS, 55_000);
+  const backend = await createMockBackend((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json', 'x-upstream': 'discard' });
+    res.write('{"value":"');
+    if (req.url.endsWith('/cut')) setTimeout(() => res.destroy(), 20);
+    if (req.url.endsWith('/large')) res.end(Buffer.alloc(MAX_RESPONSE_BODY_BYTES));
+  });
+  t.after(() => { backend.server.closeAllConnections(); return backend.close(); });
+  const env = { LDM_BACKEND_URL: backend.url, LDM_PROXY_SECRET: TEST_SECRET };
+  const timeoutMs = 500;
+  const dev = createCloudDevServer({ staticDir: import.meta.dirname, env, timeoutMs });
+  await new Promise((resolve, reject) => {
+    dev.once('error', reject);
+    dev.listen(0, '127.0.0.1', resolve);
+  });
+  t.after(() => new Promise(resolve => {
+    dev.close(resolve);
+    dev.closeAllConnections();
+  }));
+  for (const scenario of ['slow', 'cut', 'large']) {
+    const path = '/api/' + scenario;
+    const [direct, local] = await Promise.all([
+      forwardApiRequest({ request: new Request('http://localhost' + path), env }, { timeoutMs }),
+      fetch('http://127.0.0.1:' + dev.address().port + path, { signal: AbortSignal.timeout(2500) }),
+    ]);
+    for (const resp of [direct, local]) {
+      assert.equal(resp.status, 502, scenario);
+      assert.equal(resp.headers.get('cache-control'), 'no-store');
+      assert.equal(resp.headers.get('x-upstream'), null);
+      assert.equal((await resp.json()).error.code, 'BACKEND_UNAVAILABLE');
+    }
+  }
+});
 
 function sendRawHttpRequest(port, rawPath, method = 'GET') {
   return new Promise((resolve, reject) => {
