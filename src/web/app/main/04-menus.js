@@ -219,7 +219,13 @@ function addAnnotation(kind, id, point){
   // 行内编辑面板里的新标注
   requestAnimationFrame(() => {
     const el = document.querySelector(`.annitem[data-ann="${a.id}"] .txt`);
-    if (el) inlineEdit(el, a.text, v => { a.text = v || a.text; render(); renderPanel(); });
+    if (el) inlineEdit(el, a.text, v => {
+      if (v && v !== a.text){
+        a.text = v;
+        document.dispatchEvent(new CustomEvent('dotmap:state-changed', { detail: { reason: 'ann-edit' } }));
+      }
+      render(); renderPanel();
+    });
   });
 }
 let inlineEditing = null; // 正在行内编辑的便签 {annId, input}

@@ -1,3 +1,12 @@
+function hasExistingCanvasContent(){
+  return Boolean(
+    S.nodes.length > 0 ||
+    S.edges.length > 0 ||
+    S.anns.length > 0 ||
+    (S.name && S.name !== '未命名地图') ||
+    (S.routes && S.routes.some(r => r && r.name && r.name !== '主路线'))
+  );
+}
 async function newBlankMap(){
   if (IO.readOnly){ warnReadOnly(); return; }
   if (window.LiveDotCloud?.active){
@@ -30,6 +39,17 @@ async function newBlankMap(){
       toast('新建地图失败：' + (e && e.message ? e.message : String(e)), true);
     }
     return;
+  }
+  // 本地/未登录模式：顶掉已有内容前先确认一次
+  if (hasExistingCanvasContent() && typeof confirmDialog === 'function'){
+    const ok = await confirmDialog({
+      title: '新建空白地图',
+      body: '当前画布已有内容，新建空白地图会替换当前内容。\n确认继续吗？',
+      confirmLabel: '新建空白地图',
+      cancelLabel: '取消',
+      danger: true,
+    });
+    if (!ok) return;
   }
   // 演示模式：就地清空画布（可 Ctrl+Z 撤销）
   pushHistory();
@@ -203,13 +223,32 @@ function syncBadge(){
       label.textContent = '只读';
       label.setAttribute('aria-label', '状态：只读');
     } else if (!IO.mapFile){
-      dot.style.background = 'var(--pending)';
-      const localText = isOnline ? '未登录' : '仅存本机';
-      const localTitle = (isOnline ? '还没有保存到云端' : '未选择项目，仅存本机') + agentActivityLine();
-      dot.title = localTitle;
-      label.title = localTitle;
-      label.textContent = localText;
-      label.setAttribute('aria-label', '状态：' + localText);
+      const draftStatus = window.LiveDotLocalDraft?.getStatus?.();
+      if (draftStatus?.conflict){
+        dot.style.background = 'var(--warn)';
+        const conflictTitle = (draftStatus.corrupt
+          ? '原草稿数据已损坏，为避免覆盖原数据，本次改动暂未写入'
+          : '另一个标签页已更新草稿，本页改动未覆盖它') + agentActivityLine();
+        dot.title = conflictTitle;
+        label.title = conflictTitle;
+        label.textContent = '冲突';
+        label.setAttribute('aria-label', '状态：冲突');
+      } else if (draftStatus && (draftStatus.failed || !draftStatus.canSave)){
+        dot.style.background = 'var(--danger)';
+        const failTitle = '浏览器禁止存储或空间已满，改动未能保存，刷新会丢失内容' + agentActivityLine();
+        dot.title = failTitle;
+        label.title = failTitle;
+        label.textContent = '未保存';
+        label.setAttribute('aria-label', '状态：未保存');
+      } else {
+        dot.style.background = 'var(--pending)';
+        const localText = isOnline ? '未登录' : '仅存本机';
+        const localTitle = (isOnline ? '还没有保存到云端' : '未选择项目，仅存本机') + agentActivityLine();
+        dot.title = localTitle;
+        label.title = localTitle;
+        label.textContent = localText;
+        label.setAttribute('aria-label', '状态：' + localText);
+      }
     } else {
       dot.style.background = IO.saveTimer ? 'var(--note-border)' : 'var(--success)';
       const fsText = IO.saveTimer ? '保存中' : '已保存';

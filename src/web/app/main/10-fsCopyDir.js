@@ -128,8 +128,20 @@ function scheduleSave(){
     return;
   }
   if (!IO.mapFile){
-    // 演示模式:首次编辑提醒改动不落盘,连文件夹或导出才能保存
-    if (!IO.demoHinted){ IO.demoHinted = true; toast('未选择项目：改动只留在本页，选择项目后才会保存。'); }
+    // 浏览器本地草稿模式：首次编辑提示真实存储位置（不再误报“只留在本页”）
+    if (!IO.demoHinted){
+      IO.demoHinted = true;
+      const draftStatus = window.LiveDotLocalDraft?.getStatus?.();
+      if (!draftStatus?.conflict){
+        if (draftStatus && (draftStatus.failed || !draftStatus.canSave)){
+          toast('浏览器禁止存储或空间已满，现在刷新页面会丢失内容。');
+        } else if (window.LiveDotEnv?.isOnline?.()){
+          toast('内容暂时只存在这个浏览器里，登录后可跨设备保存。');
+        } else {
+          toast('内容暂时只存在这个浏览器里，选择项目后才会写入文件夹。');
+        }
+      }
+    }
     syncBadge(); return;
   }
   clearTimeout(IO.saveTimer);

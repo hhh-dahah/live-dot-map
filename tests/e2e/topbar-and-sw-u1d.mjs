@@ -182,7 +182,7 @@ try {
         assert.equal(popInfo.anchoredBelow, true, '小面板应贴着顶栏');
         assert.match(popInfo.text, /还没有保存到云端/);
         assert.match(popInfo.text, /登录后可以保存这张地图，换手机或电脑也能继续。/);
-        assert.match(popInfo.text, /现在刷新页面会丢失内容。/);
+        assert.match(popInfo.text, /内容只存在这个浏览器里。/);
         assert.match(popInfo.text, /登录 \/ 注册/);
         assert.match(popInfo.text, /先不登录/);
 

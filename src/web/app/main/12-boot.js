@@ -101,7 +101,7 @@ async function showFirstMapGuide(){
   blankBtn.onclick = () => { seen(); close(); newBlankMap(); };
   // 第三入口：看看简单示例
   const demoBtn = makeChoice('demo', '看看简单示例', '只加载内置示例，不读取你的项目文件');
-  demoBtn.onclick = () => { seen(); close(); loadDemoMap(); };
+  demoBtn.onclick = () => { seen(); close(); void loadDemoMap(); };
   // 独立底部入口：登录 / 云端地图（不影响前三项 data-first-choice 顺序）
   let cloudWrap = ov.querySelector('#first-guide-cloud');
   if (!cloudWrap){
@@ -122,7 +122,17 @@ async function showFirstMapGuide(){
   cloudLink.addEventListener('click', () => { seen(); });
   cloudWrap.appendChild(cloudLink);
 }
-function loadDemoMap(){
+async function loadDemoMap(){
+  if (typeof hasExistingCanvasContent === 'function' && hasExistingCanvasContent() && typeof confirmDialog === 'function'){
+    const ok = await confirmDialog({
+      title: '打开简单示例',
+      body: '当前画布已有内容，打开示例会替换当前内容。\n确认继续吗？',
+      confirmLabel: '打开示例',
+      cancelLabel: '取消',
+      danger: true,
+    });
+    if (!ok) return;
+  }
   IO.sourceDocument = null; IO.sourceVersion = null; IO.readOnly = false; IO.mapFile = null; IO.mapId = null;
   currentMapDir = '.live-dot-map';
   S = seed(); undoStack = []; redoStack = [];
@@ -192,12 +202,24 @@ if (window.LiveDotCloud?.isCloudEntry?.()){
   if (q.get('from') === 'agent'){
     agentWork('正在建立地图…', () => { render(); }, 1400);
   }
-  boot().then(() => { // 首次使用且未自动连上项目文件夹时,显示新手引导
+  function runLocalDraftRestoreAndGuide(){
+    const restoreRes = window.LiveDotLocalDraft?.tryRestore?.();
+    if (restoreRes?.restored){
+      document.querySelector('#first-map-guide')?.classList.remove('on');
+      return;
+    }
     // 没有地图时只显示三个明确入口；选择过任意入口后不再打扰（dotmap-guide-seen 去重）。
     let guideSeen = false;
     try { guideSeen = localStorage.getItem('dotmap-guide-seen') === '1'; } catch { /* 隐私模式 */ }
     if (!guideSeen && !window.LiveDotBridge?.active && !IO.mapFile && !q.get('blank') && !q.get('empty') && !q.get('demo') && !q.get('stress') && q.get('from') !== 'agent' && S.nodes.length === 0){
       void showFirstMapGuide();
+    }
+  }
+  boot().then(() => { // 首次使用且未自动连上项目文件夹时,先尝试恢复本地草稿，无草稿再显示新手引导
+    if (window.LiveDotLocalDraft?.tryRestore){
+      runLocalDraftRestoreAndGuide();
+    } else {
+      window.addEventListener('dotmap:local-draft-ready', runLocalDraftRestoreAndGuide, { once: true });
     }
   });
 }
@@ -296,7 +318,16 @@ const LiveDotUI = (() => {
 
     const note = document.createElement('div');
     note.className = 'sp-note';
-    note.textContent = '现在刷新页面会丢失内容。';
+    const draftStatus = window.LiveDotLocalDraft?.getStatus?.();
+    if (draftStatus?.conflict){
+      note.textContent = draftStatus.corrupt
+        ? '原草稿数据已损坏，为避免覆盖原数据，本次改动暂未写入。'
+        : '另一个标签页已更新此地图，本页改动未覆盖它。';
+    } else if (draftStatus && (draftStatus.failed || !draftStatus.canSave)){
+      note.textContent = '现在刷新页面会丢失内容。';
+    } else {
+      note.textContent = '内容只存在这个浏览器里。';
+    }
 
     const actions = document.createElement('div');
     actions.className = 'sp-actions';
@@ -355,6 +386,36 @@ const LiveDotUI = (() => {
     primary.focus();
   }
 
+  function hasLocalDraftKeySync(){
+    try {
+      if (window.LiveDotLocalDraft?.hasPendingDraft?.()) return true;
+      const params = new URLSearchParams(location.search);
+      if (params.get('cloud')?.trim() || params.get('blank') === '1' || params.get('empty') === '1' || params.get('demo') === '1' || params.get('stress') || params.get('from') === 'agent') return false;
+      const raw = localStorage.getItem('live-dot-map:map');
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      return Boolean(parsed && parsed.schema === 1 && parsed.document && typeof parsed.document === 'object' && parsed.metadata?.demoOnly !== true);
+    } catch { return false; }
+  }
+
+  function showDraftIssueDialog(draftStatus){
+    if (draftStatus?.conflict){
+      dialog({
+        title: '草稿冲突',
+        body: draftStatus.corrupt
+          ? '原草稿数据已损坏，为避免覆盖原数据，本次改动暂未写入。'
+          : '另一个标签页刚更新了这张地图。为避免覆盖对方的新内容，本页改动暂未写入。刷新可查看最新草稿。',
+        primary: { label: '知道了', onClick(){ close(); } }
+      });
+      return;
+    }
+    dialog({
+      title: '未能保存',
+      body: '浏览器禁止存储或空间已满，现在刷新页面会丢失内容。',
+      primary: { label: '知道了', onClick(){ close(); } }
+    });
+  }
+
   function onStatusChange(state){
     if (window.LiveDotCloud?.isCloudEntry?.()) return;
     current = state;
@@ -362,9 +423,10 @@ const LiveDotUI = (() => {
     // 首次引导显示期间不弹任何状态弹窗，也不提前消耗单机提示标记。
     if (isFirstGuideVisible()) return;
     if (state === 'readonly' || state === 'conflict') return;
-    // 线上未登录不自动弹窗；本机直开文件仅首次提示。
+    // 线上未登录不自动弹窗；本机直开文件仅首次提示，且恢复本地草稿时不弹提示打断。
     if (state === 'fallback'){
       if (window.LiveDotEnv?.isOnline?.()) return;
+      if (window.LiveDotLocalDraft?.wasRestored?.() || hasLocalDraftKeySync()) return;
       if (!window.LiveDotBridge?.active && !standaloneSeen){
         standaloneSeen = true;
         try { localStorage.setItem('dotmap-standalone-seen', '1'); } catch { /* 隐私模式 */ }
@@ -386,7 +448,15 @@ const LiveDotUI = (() => {
         showOnlineUnauth(triggerEl || document.querySelector('#sync-label') || document.querySelector('#sync-dot'));
         return true;
       }
-      if (!window.LiveDotBridge?.active){ showStandalone(); return true; }
+      if (!window.LiveDotBridge?.active){
+        const draftStatus = window.LiveDotLocalDraft?.getStatus?.();
+        if (draftStatus && (draftStatus.conflict || draftStatus.failed || !draftStatus.canSave)){
+          showDraftIssueDialog(draftStatus);
+          return true;
+        }
+        showStandalone();
+        return true;
+      }
       return false;
     }
     showOffline();

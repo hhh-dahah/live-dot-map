@@ -128,6 +128,36 @@ scheduleSave = function(){
 };
 window.LiveDotApp = {
   serialize,
+  getIO(){
+    return typeof IO === 'undefined' ? null : {
+      hasDir: Boolean(IO.dir),
+      hasMapFile: Boolean(IO.mapFile),
+      readOnly: Boolean(IO.readOnly),
+      hasSourceDocument: Boolean(IO.sourceDocument),
+    };
+  },
+  restoreLocalDraft(doc){
+    if (typeof deserialize !== 'function') return false;
+    const isV2 = Number(doc?.version) === 2;
+    if (typeof IO !== 'undefined'){
+      IO.sourceDocument = isV2 ? JSON.parse(JSON.stringify(doc)) : null;
+      IO.sourceVersion = isV2 ? 2 : null;
+      IO.readOnly = false;
+      IO.silent = true;
+    }
+    try {
+      deserialize(doc);
+    } finally {
+      if (typeof IO !== 'undefined') IO.silent = false;
+    }
+    if (typeof applyName === 'function') applyName();
+    if (typeof render === 'function') render();
+    if (typeof renderPanel === 'function') renderPanel();
+    if (doc?.view && typeof applyView === 'function') applyView();
+    else if (typeof fitView === 'function') fitView();
+    if (typeof syncBadge === 'function') syncBadge();
+    return true;
+  },
   load(document){
     acceptMapDocument(document, 'bridge');
     // 桥接加载是异步的；只有项目里出现真实内容（不止模板节点）时空白引导才让位。
@@ -152,6 +182,12 @@ window.LiveDotApp = {
     }
     const isOnline = Boolean(window.LiveDotEnv?.isOnline?.());
     const effectiveState = state === 'fallback' && typeof IO !== 'undefined' && IO.readOnly ? 'readonly' : state;
+    const draftStatus = effectiveState === 'fallback' ? window.LiveDotLocalDraft?.getStatus?.() : null;
+    const fallbackColor = draftStatus?.conflict ? 'var(--warn)' : (draftStatus && (draftStatus.failed || !draftStatus.canSave) ? 'var(--danger)' : 'var(--pending)');
+    const fallbackLabel = draftStatus?.conflict ? '冲突' : (draftStatus && (draftStatus.failed || !draftStatus.canSave) ? '未保存' : (isOnline ? '未登录' : '仅存本机'));
+    const fallbackDetail = draftStatus?.conflict
+      ? (draftStatus.corrupt ? '原草稿数据已损坏，为避免覆盖原数据，本次改动暂未写入' : '另一个标签页已更新草稿，本页改动未覆盖它')
+      : (draftStatus && (draftStatus.failed || !draftStatus.canSave) ? '浏览器禁止存储或空间已满，改动未能保存，刷新会丢失内容' : detail);
     const states = {
       draft:['var(--success)','正常'],
       saving:['var(--success)','正常'],
@@ -161,11 +197,11 @@ window.LiveDotApp = {
       conflict:['var(--danger)','冲突'],
       error:['var(--danger)','异常'],
       readonly:['var(--warn)','只读'],
-      fallback:['var(--pending)', isOnline ? '未登录' : '仅存本机'],
+      fallback:[fallbackColor, fallbackLabel],
     };
     const current = states[effectiveState] || ['var(--warn)','未知状态'];
     dot.style.background = current[0];
-    const titleText = (detail || current[1]) + (typeof agentActivityLine === 'function' ? agentActivityLine() : '');
+    const titleText = ((effectiveState === 'fallback' ? fallbackDetail : detail) || current[1]) + (typeof agentActivityLine === 'function' ? agentActivityLine() : '');
     dot.title = titleText;
     label.title = titleText;
     label.textContent = current[1];

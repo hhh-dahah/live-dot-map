@@ -204,5 +204,6 @@ test('界面文案不再包含“降级”“单机模式”“降级模式”',
   assert.doesNotMatch(appHtml, /'降级模式'/);
   assert.match(appHtml, /title:\s*'仅存本机'/);
   assert.match(appHtml, /还没有保存到云端/);
+  assert.match(appHtml, /内容只存在这个浏览器里。/);
   assert.match(appHtml, /现在刷新页面会丢失内容。/);
 });
