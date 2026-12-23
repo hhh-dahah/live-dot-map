@@ -86,7 +86,7 @@ function tryFastPositionRender(structure){
       if (label){ label.style.left=n.x+'px'; label.style.top=(n.y-n.r-30)+'px'; }
     }
   }
-  const fromCnt={}, signOf={};
+  const fromCnt=Object.create(null), signOf=Object.create(null);
   for (const e of (S.showFailed?S.edges:S.edges.filter(e=>e.status!=='failed'))){ const i=fromCnt[e.from]||0;fromCnt[e.from]=i+1;signOf[e.id]=i%2===0?1:-1; }
   for (const e of touchedEdges){
     const g=edgeCurve(e); let dv=g.d;
@@ -104,7 +104,9 @@ function tryFastPositionRender(structure){
   for (const n of moved) renderCache.positions.set(n.id,{x:n.x,y:n.y});
   return true;
 }
-function render(){
+function render(){ renderNow(); }
+function renderNow(){
+  queueTouchZoomPlacement();
   document.body.classList.toggle('show-ntime', S.showNodeTime === true);
   document.body.classList.toggle('show-nums-badge', S.showNums === true);
   rebuildObjectIndexes();
@@ -122,7 +124,7 @@ function render(){
     if (!parallel.has(key)) parallel.set(key, []);
     parallel.get(key).push(e);
   }
-  const signOf = {}, fromCnt = {};
+  const signOf = Object.create(null), fromCnt = Object.create(null);
   for (const e of visEdges){ const i = fromCnt[e.from]||0; fromCnt[e.from] = i+1; signOf[e.id] = i%2===0 ? 1 : -1; }
 
   // 三种状态各一个箭头 marker,用各自状态色填充
@@ -142,11 +144,11 @@ function render(){
     const isSel = isSelObj('edge', e.id);
     const singleSel = S.sel && S.sel.kind==='edge' && S.sel.id===e.id;
     const drawing = S.drawingEdge === e.id; // 正在从节点拉出:隐藏标签与端点手柄
-    const sign = signOf[e.id];
-    lines += `<path class="hit" data-edge="${e.id}" d="${g.d}" fill="none" stroke="transparent" stroke-width="16"/>`;
+    const sign = signOf[e.id] ?? 1;
+    lines += `<path class="hit" data-edge="${esc(e.id)}" d="${g.d}" fill="none" stroke="transparent" stroke-width="16"/>`;
     // 悬停发光 / 选中高亮
-    if (isSel) lines += `<path data-edge="${e.id}" d="${g.d}" fill="none" stroke="var(--accent)" stroke-width="5" opacity=".28" stroke-linecap="round" ${e.status!=='success'?`stroke-dasharray="${st.dash}"`:''}/>`;
-    else if (S.hoverEdge === e.id) lines += `<path data-edge="${e.id}" d="${g.d}" fill="none" stroke="var(--accent)" stroke-width="6" opacity=".16" stroke-linecap="round"/>`;
+    if (isSel) lines += `<path data-edge="${esc(e.id)}" d="${g.d}" fill="none" stroke="var(--accent)" stroke-width="5" opacity=".28" stroke-linecap="round" ${e.status!=='success'?`stroke-dasharray="${st.dash}"`:''}/>`;
+    else if (S.hoverEdge === e.id) lines += `<path data-edge="${esc(e.id)}" d="${g.d}" fill="none" stroke="var(--accent)" stroke-width="6" opacity=".16" stroke-linecap="round"/>`;
     // 悬空线的可见端缩短 6px,给末端手柄让位,箭头画在悬空末端
     let dv = g.d;
     if (!e.to){
@@ -154,22 +156,22 @@ function render(){
       const tl = Math.hypot(tx,ty)||1; tx/=tl; ty/=tl;
       dv = `M ${g.x1} ${g.y1} Q ${g.cpx} ${g.cpy} ${g.x2-tx*6} ${g.y2-ty*6}`;
     }
-    lines += `<path data-edge="${e.id}" class="hit" d="${dv}" fill="none"
+    lines += `<path data-edge="${esc(e.id)}" class="hit" d="${dv}" fill="none"
       stroke="${st.color}" stroke-width="2" ${st.dash?`stroke-dasharray="${st.dash}"`:''} ${arch?'opacity=".28"':''}
       marker-end="url(#${markerOf[e.status]})" stroke-linecap="round"/>`;
     // 悬空端点手柄:常显,视觉轻(select 工具下可拖动)
-    if (!e.to && !drawing) lines += `<circle class="handle" data-handle="end" data-edge="${e.id}" cx="${g.x2}" cy="${g.y2}" r="4.5"
+    if (!e.to && !drawing) lines += `<circle class="handle" data-handle="end" data-edge="${esc(e.id)}" cx="${g.x2}" cy="${g.y2}" r="4.5"
       fill="var(--bg)" stroke="${st.color}" stroke-width="1.5"/>`;
     // 已连接线:选中或悬停时显示末端手柄(可拖下脱钩重新布线),位置向外偏移便于抓取
     if (e.to && (singleSel || S.hoverEdge === e.id)){
       const b = nodeById(e.to);
       const hdx = g.x2-b.x, hdy = g.y2-b.y, hl = Math.hypot(hdx,hdy)||1;
       const hx = b.x + hdx/hl*(b.r+16), hy = b.y + hdy/hl*(b.r+16);
-      lines += `<circle class="handle" data-handle="end" data-edge="${e.id}" cx="${hx}" cy="${hy}" r="6"
+      lines += `<circle class="handle" data-handle="end" data-edge="${esc(e.id)}" cx="${hx}" cy="${hy}" r="6"
         fill="var(--bg)" stroke="${st.color}" stroke-width="1.5"/>`;
     }
     // 弯曲手柄:仅单选该边时显示在曲线中点(Excalidraw 式:抓取点固定弯折)
-    if (singleSel) lines += `<circle class="handle" data-handle="bend" data-edge="${e.id}" cx="${g.bx}" cy="${g.by}" r="4.5"
+    if (singleSel) lines += `<circle class="handle" data-handle="bend" data-edge="${esc(e.id)}" cx="${g.bx}" cy="${g.by}" r="4.5"
       fill="var(--accent)" stroke="var(--bg)" stroke-width="1.5"/>`;
     if (drawing) continue; // 拉出中的临时线不画标签
     if (inlineEdgeEdit === e.id) continue; // 方案名行内编辑中,不重建标签避免重影
@@ -179,7 +181,7 @@ function render(){
     const hasScore = e.score != null && e.score !== ''; // 评分徽标(0-100,人打/Agent建议)
     const bw = hasScore ? 20 : 0;
     labelBoxes.push({ x: lcx - lw/2 - 3, y: lcy - 13, w: lw + 6 + bw, h: 17 });
-    labels += `<g class="hit" data-edge="${e.id}" style="pointer-events:all;cursor:pointer" ${arch?'opacity=".45"':''}>
+    labels += `<g class="hit" data-edge="${esc(e.id)}" style="pointer-events:all;cursor:pointer" ${arch?'opacity=".45"':''}>
       <text x="${lcx}" y="${lcy}" text-anchor="middle" font-size="12.5" font-weight="500"
         fill="var(--fg)" stroke="var(--bg)" stroke-width="5" paint-order="stroke">${esc(e.name)}</text>${
       hasScore ? `<text x="${lcx + lw/2 + 11}" y="${lcy}" text-anchor="middle" font-size="10" font-weight="600"
@@ -220,7 +222,7 @@ function render(){
   // 手绘感:按 id 哈希取固定微旋转(确定性,不随机抖动)
   const rotOf = id => { let h = 0; for (const c of id) h = (h*31 + c.charCodeAt(0))|0;
     return (Math.abs(h) % 25) / 10 * 2.4 - 1.2; };
-  const annPos = [], placed = [], edgeAnnIdx = {};
+  const annPos = [], placed = [], edgeAnnIdx = Object.create(null);
   if (S.showAnns) for (const a of S.anns){
     if (a.hidden) continue;
     const w = measureText12(a.text);
@@ -248,7 +250,7 @@ function render(){
       tx = ax; ty = ay; noLeader = true;
     } else {
       const e = edgeById(a.target.id); if (!e || nodeById(e.from)?.archived || (e.to && nodeById(e.to)?.archived)) continue;
-      const g = edgeCurve(e), sign = signOf[e.id];
+      const g = edgeCurve(e), sign = signOf[e.id] ?? 1;
       const idx = edgeAnnIdx[e.id] = (edgeAnnIdx[e.id]||0) + 1;
       // 锚点曲线 t=0.5、方案名另一侧;压线则沿法向外移(最多两步)
       let best = null, bs = 1e9;

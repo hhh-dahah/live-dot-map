@@ -121,11 +121,29 @@ async function writeMapNow(){
 }
 /* 任何编辑后防抖落盘(pushHistory 调用) */
 function scheduleSave(){
-  if (IO.silent) return;
+  if (practiceMode || IO.silent) return;
   if (IO.readOnly){ warnReadOnly(); queueReadOnlyRestore(); return; }
+  if (window.LiveDotCloud?.active){
+    window.LiveDotCloud.scheduleSave();
+    return;
+  }
   if (!IO.mapFile){
-    // 演示模式:首次编辑提醒改动不落盘,连文件夹或导出才能保存
-    if (!IO.demoHinted){ IO.demoHinted = true; toast('未选择项目：改动只留在本页，选择项目后才会保存。'); }
+    // 浏览器本地草稿模式：首次编辑提示真实存储位置（不再误报“只留在本页”）
+    if (!IO.demoHinted){
+      IO.demoHinted = true;
+      const draftStatus = window.LiveDotLocalDraft?.getStatus?.();
+      if (!draftStatus?.conflict){
+        if (draftStatus && (draftStatus.failed || !draftStatus.canSave)){
+          toast('浏览器禁止存储或空间已满，现在刷新页面会丢失内容。');
+        } else if (window.LiveDotEnv?.isOnline?.()){
+          if (!window.LiveDotCanvasAccount?.offersLoginHint()){
+            toast('内容暂时只存在这个浏览器里，登录后可跨设备保存。');
+          }
+        } else {
+          toast('内容暂时只存在这个浏览器里，选择项目后才会写入文件夹。');
+        }
+      }
+    }
     syncBadge(); return;
   }
   clearTimeout(IO.saveTimer);
@@ -134,6 +152,7 @@ function scheduleSave(){
 }
 /* 轮询:外部(Agent)改 map.json 后自动重载;有自己未落盘修改时跳过 */
 function startWatch(){
+  if (window.LiveDotCloud?.isCloudEntry?.()) return;
   if (IO.watching) return; IO.watching = true;
   setInterval(async () => {
     if (!IO.mapFile || IO.saveTimer) return;

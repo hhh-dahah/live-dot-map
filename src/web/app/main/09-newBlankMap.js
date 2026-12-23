@@ -1,5 +1,18 @@
+function hasExistingCanvasContent(){
+  return Boolean(
+    S.nodes.length > 0 ||
+    S.edges.length > 0 ||
+    S.anns.length > 0 ||
+    (S.name && S.name !== '未命名地图') ||
+    (S.routes && S.routes.some(r => r && r.name && r.name !== '主路线'))
+  );
+}
 async function newBlankMap(){
   if (IO.readOnly){ warnReadOnly(); return; }
+  if (window.LiveDotCloud?.active){
+    toast('云端模式下请在地图列表页新建地图，或从菜单“另存为新云端地图”');
+    return;
+  }
   const bridge = window.LiveDotBridge;
   if (bridge?.active && typeof bridge.createMap === 'function'){
     // 桥模式：前端 createMap 是两步——服务端 /maps/create 只建图不写指针，随后前端调 /maps/switch 完成切换并重载画布。
@@ -26,6 +39,17 @@ async function newBlankMap(){
       toast('新建地图失败：' + (e && e.message ? e.message : String(e)), true);
     }
     return;
+  }
+  // 本地/未登录模式：顶掉已有内容前先确认一次
+  if (hasExistingCanvasContent() && typeof confirmDialog === 'function'){
+    const ok = await confirmDialog({
+      title: '新建空白地图',
+      body: '当前画布已有内容，新建空白地图会替换当前内容。\n确认继续吗？',
+      confirmLabel: '新建空白地图',
+      cancelLabel: '取消',
+      danger: true,
+    });
+    if (!ok) return;
   }
   // 演示模式：就地清空画布（可 Ctrl+Z 撤销）
   pushHistory();
@@ -97,20 +121,60 @@ function clampCounters(c, nodes, edges, anns){
   };
 }
 function deserialize(d){
+  const record = value => value && typeof value === 'object' && !Array.isArray(value);
+  const records = value => Array.isArray(value) ? value.filter(record) : [];
+  const text = (value, fallback = '') => typeof value === 'string' ? value : fallback;
+  const coordinate = value => Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER ? value : 0;
+  const optionalCoordinates = (item, keys) => {
+    for (const key of keys) if (item[key] !== undefined) item[key] = coordinate(item[key]);
+    return item;
+  };
+  const hasId = item => typeof item.id === 'string' && item.id.length > 0;
+  const common = (item, key) => {
+    const out = { ...item, [key]: text(item[key]) };
+    for (const key of ['createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'md']) {
+      if (out[key] !== undefined && typeof out[key] !== 'string') delete out[key];
+    }
+    for (const key of ['archived', 'shelved', 'resolved', 'hidden']) {
+      if (out[key] !== undefined && typeof out[key] !== 'boolean') delete out[key];
+    }
+    if (out.route != null && typeof out.route !== 'string') out.route = null;
+    return out;
+  };
   const td = today();
   currentMapDir = typeof d.mapDir === 'string' && d.mapDir ? d.mapDir : '.live-dot-map';
-  S.name = d.name || '未命名地图';
-  S.view = d.view || { x:0, y:0, k:1 };
-  const ui = d.ui || {};
-  S.showAnns = ui.showAnns !== false; S.showRoutes = ui.showRoutes !== false;
-  S.showNums = !!ui.showNums; S.showFailed = ui.showFailed !== false;
-  const c = d.counters || {};
-  S.routes = d.routes || [];
+  S.name = text(d.name) || '未命名地图';
+  const k = coordinate(d.view?.k);
+  S.view = { x:coordinate(d.view?.x), y:coordinate(d.view?.y), k:k > 0 ? k : 1 };
+  const ui = d.ui;
+  S.showAnns = ui?.showAnns !== false; S.showRoutes = ui?.showRoutes !== false;
+  S.showNums = ui?.showNums === true; S.showFailed = ui?.showFailed !== false;
+  const c = Object.fromEntries(['num', 'edge', 'ann', 'nodeName', 'edgeName', 'routeName']
+    .map(key => [key, Number.isSafeInteger(d.counters?.[key]) ? d.counters[key] : undefined]));
+  S.routes = records(d.routes).filter(hasId).map(r => common(r, 'name'));
   // 保留文档中的原始 kind；“结果”兼容映射只用于 UI 展示，不能把旧值写成
   // schema 不认识的 normal，否则降级导出/重新保存会被校验拒绝。
-  S.nodes = (d.nodes || []).map(n => ({ r:34, createdAt:td, updatedAt:td, ...n }));
-  S.edges = (d.edges || []).map(e => ({ createdAt:td, updatedAt:td, ...e }));
-  S.anns  = (d.anns  || []).map(a => ({ hidden:false, createdAt:td, updatedAt:td, ...a }));
+  S.nodes = records(d.nodes).filter(hasId).map(n => {
+    const node = common({ createdAt:td, updatedAt:td, ...n }, 'name');
+    node.x = coordinate(n.x); node.y = coordinate(n.y); node.r = 34;
+    if (n.kind !== undefined && !['goal', 'problem', 'result'].includes(n.kind)) delete node.kind;
+    if (n.type !== undefined && typeof n.type !== 'string') delete node.type;
+    if (!Number.isSafeInteger(n.num) && !(typeof n.num === 'string' && /^\d+$/.test(n.num))) delete node.num;
+    return node;
+  });
+  const nodeIds = new Set(S.nodes.map(n => n.id));
+  S.edges = records(d.edges).filter(e => hasId(e) && nodeIds.has(e.from) && (e.to == null || nodeIds.has(e.to))).map(e => {
+    const edge = optionalCoordinates(common({ createdAt:td, updatedAt:td, ...e }, 'name'), ['cx', 'cy', 'dx', 'dy']);
+    if (!Object.hasOwn(STATUS, typeof e.status === 'string' ? e.status : '')) edge.status = 'pending';
+    if (e.score !== undefined && (!Number.isInteger(e.score) || e.score < 0 || e.score > 100)) delete edge.score;
+    if (!e.to){ edge.to = null; edge.dx ??= 0; edge.dy ??= 0; }
+    return edge;
+  });
+  const edgeIds = new Set(S.edges.map(e => e.id));
+  S.anns = records(d.anns).filter(a => hasId(a) && record(a.target) && (
+    a.target.kind === 'canvas' || (a.target.kind === 'node' && nodeIds.has(a.target.id))
+    || (a.target.kind === 'edge' && edgeIds.has(a.target.id))
+  )).map(a => optionalCoordinates(common({ hidden:false, createdAt:td, updatedAt:td, ...a }, 'text'), ['x', 'y', 'dx', 'dy']));
   const cc = clampCounters(c, S.nodes, S.edges, S.anns);
   S.nextNum = cc.nextNum; S.nextEdge = cc.nextEdge; S.nextAnn = cc.nextAnn;
   S.nextNodeName = cc.nextNodeName; S.nextEdgeName = cc.nextEdgeName; S.nextRouteName = cc.nextRouteName;
@@ -125,7 +189,7 @@ function applyName(){
 }
 function warnReadOnly(){
   toast(`这个文件版本太新，只能看不能改`);
-  window.LiveDotApp?.setStatus('fallback', `这个文件版本太新，只能看不能改`);
+  window.LiveDotApp?.setStatus('readonly', `这个文件版本太新，只能看不能改`);
 }
 function queueReadOnlyRestore(){
   if (!IO.readOnly || IO.restorePending) return;
@@ -141,15 +205,27 @@ function queueReadOnlyRestore(){
 function acceptMapDocument(document, source='import'){
   if (!window.LiveDotFallback) throw new Error('地图兼容层尚未就绪');
   const prepared = window.LiveDotFallback.prepareFallbackDocument(document);
+  abortTouch();
+  const previousView = S.view;
   IO.sourceDocument = JSON.parse(JSON.stringify(prepared.document));
   IO.sourceVersion = prepared.sourceVersion;
   IO.readOnly = prepared.readOnly;
   IO.silent = true; deserialize(prepared.document); IO.silent = false;
-  applyName(); render(); renderPanel();
-  if (prepared.document.view) applyView(); else fitView();
+  applyName();
+  if (isPhoneScreen()) renderNow(); else render();
+  renderPanel();
+  const { mapId, mapDir } = prepared.document;
+  if (!applyPhoneView(previousView, source, { mapId:typeof mapId === 'string' ? mapId : undefined, mapDir:typeof mapDir === 'string' ? mapDir : undefined })){
+    if (prepared.document.view) applyView(); else fitView();
+  }
   syncBadge();
-  if (prepared.readOnly) queueMicrotask(() => window.LiveDotApp?.setStatus('fallback', `这个文件版本太新，只能看不能改`));
-  else if (source !== 'bridge') queueMicrotask(() => window.LiveDotApp?.setStatus('fallback', '改动暂时只存在浏览器里 · 双击桌面上的「活点地图」图标打开，Agent 才能看到'));
+  if (prepared.readOnly) queueMicrotask(() => window.LiveDotApp?.setStatus('readonly', `这个文件版本太新，只能看不能改`));
+  else if (source !== 'bridge' && source !== 'cloud'){
+    const offlineMsg = window.LiveDotEnv?.isOnline?.()
+      ? '还没有保存到云端'
+      : '改动暂时只存在浏览器里 · 双击桌面上的「活点地图」图标打开，Agent 才能看到';
+    queueMicrotask(() => window.LiveDotApp?.setStatus('fallback', offlineMsg));
+  }
   return prepared;
 }
 /* 同步状态点:灰=演示模式,黄=保存中,绿=已同步 */
@@ -166,15 +242,74 @@ function syncBadge(){
   if (!dot){
     dot = document.createElement('button'); dot.id = 'sync-dot'; dot.type = 'button';
     dot.setAttribute('aria-label', '查看连接状态');
-    dot.style.cssText = 'width:8px;height:8px;border-radius:50%;flex:none';
-    dot.addEventListener('click', () => { if (!window.LiveDotUI?.openStatus?.()) toast(dot.title || '连接状态'); });
-    $('#project-pill').insertBefore(dot, $('#proj-menu-btn'));
+    dot.addEventListener('click', () => {
+      if (practiceMode) return;
+      if (window.LiveDotCloud?.isCloudEntry?.()){ window.LiveDotCloud.onStatusClick?.(); return; }
+      if (!window.LiveDotUI?.openStatus?.(dot)) toast(dot.title || '连接状态');
+    });
+    $('#sync-status').append(dot);
+    syncTouchStatusFocus();
   }
-  // 桥接模式下灯色与提示由 setStatus 全权管理,这里只兜底无桥(纯文件)模式,
-  // 否则 IO 状态会把断线红灯覆盖回绿色。
-  if (!window.LiveDotBridge?.active){
-    dot.style.background = IO.readOnly ? 'var(--pending)' : (!IO.mapFile ? 'var(--border)' : (IO.saveTimer ? 'var(--note-border)' : 'var(--success)'));
-    dot.title = (IO.readOnly ? `未知 schema version ${IO.sourceVersion}，只读浏览` : (!IO.mapFile ? '未选择项目，改动不会保存' : (IO.saveTimer ? '保存中…' : '已保存'))) + agentActivityLine();
+  let label = $('#sync-label');
+  if (!label){
+    label = document.createElement('button'); label.id = 'sync-label'; label.type = 'button';
+    label.addEventListener('click', () => {
+      if (practiceMode) return;
+      if (window.LiveDotCloud?.isCloudEntry?.()){ window.LiveDotCloud.onStatusClick?.(); return; }
+      if (!window.LiveDotUI?.openStatus?.(label)) toast(dot.title || label.title || '连接状态');
+    });
+    $('#sync-status').append(label);
+  }
+  // 云端模式与桥接模式各自接管状态灯，纯文件模式由 IO 状态兜底
+  if (practiceMode){
+    dot.title = label.title = label.textContent = tourCopy.practice;
+  } else if (window.LiveDotCloud?.isCloudEntry?.()){
+    window.LiveDotCloud.syncBadge();
+  } else if (!window.LiveDotBridge?.active){
+    const isOnline = Boolean(window.LiveDotEnv?.isOnline?.());
+    if (IO.readOnly){
+      dot.style.background = 'var(--warn)';
+      const roTitle = `这个文件版本太新，只能看不能改` + agentActivityLine();
+      dot.title = roTitle;
+      label.title = roTitle;
+      label.textContent = '只读';
+      label.setAttribute('aria-label', '状态：只读');
+    } else if (!IO.mapFile){
+      const draftStatus = window.LiveDotLocalDraft?.getStatus?.();
+      if (draftStatus?.conflict){
+        dot.style.background = 'var(--warn)';
+        const conflictTitle = (draftStatus.corrupt
+          ? '原草稿数据已损坏，为避免覆盖原数据，本次改动暂未写入'
+          : '另一个标签页已更新草稿，本页改动未覆盖它') + agentActivityLine();
+        dot.title = conflictTitle;
+        label.title = conflictTitle;
+        label.textContent = '冲突';
+        label.setAttribute('aria-label', '状态：冲突');
+      } else if (draftStatus && (draftStatus.failed || !draftStatus.canSave)){
+        dot.style.background = 'var(--danger)';
+        const failTitle = '浏览器禁止存储或空间已满，改动未能保存，刷新会丢失内容' + agentActivityLine();
+        dot.title = failTitle;
+        label.title = failTitle;
+        label.textContent = '未保存';
+        label.setAttribute('aria-label', '状态：未保存');
+      } else {
+        dot.style.background = 'var(--pending)';
+        const localText = isOnline ? '本地草稿' : '仅存本机';
+        const localTitle = (isOnline ? '还没有保存到云端' : '未选择项目，仅存本机') + agentActivityLine();
+        dot.title = localTitle;
+        label.title = localTitle;
+        label.textContent = localText;
+        label.setAttribute('aria-label', '状态：' + localText);
+      }
+    } else {
+      dot.style.background = IO.saveTimer ? 'var(--note-border)' : 'var(--success)';
+      const fsText = IO.saveTimer ? '保存中' : '已保存';
+      const fsTitle = (IO.saveTimer ? '保存中…' : '已保存') + agentActivityLine();
+      dot.title = fsTitle;
+      label.title = fsTitle;
+      label.textContent = fsText;
+      label.setAttribute('aria-label', '状态：' + fsText);
+    }
   }
   syncProjectPill();
   const activeNodes = S.nodes.filter(n => !n.archived && !n.shelved).length;

@@ -24,27 +24,9 @@ function overlayCard(html, width){
   return ov;
 }
 const GUIDE_BTN = 'display:block;width:100%;padding:11px 14px;margin-top:10px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--fg);font:inherit;font-size:14px;text-align:left;cursor:pointer';
-function showGuide(manual){
-  const ov = overlayCard(`
-    <div style="font-size:20px;font-weight:700;letter-spacing:.5px">活点地图</div>
-    <div style="color:var(--muted);font-size:13px;margin-top:6px;line-height:1.7">
-      一张人和 Agent 共享的探索地图：节点写目标与结果，方案线记每次尝试，<br>
-      Agent 每次会话先读地图汇报全局，你只做判断。
-    </div>
-    ${hasFS ? `<button data-g="open" style="${GUIDE_BTN};border-color:var(--accent);font-weight:600">📁 选择项目<span style="display:block;font-size:12px;color:var(--muted);font-weight:400;margin-top:3px">改动自动存进项目，Agent 与你读写同一张地图</span></button>` : ''}
-    <button data-g="demo" style="${GUIDE_BTN}">🗺️ 先看看演示地图<span style="display:block;font-size:12px;color:var(--muted);margin-top:3px">内置示例，随便点随便改，不碰你的文件</span></button>
-    <button data-g="tut" style="${GUIDE_BTN}">🎓 三分钟上手<span style="display:block;font-size:12px;color:var(--muted);margin-top:3px">画布操作、状态规则、Agent 接入各一句话</span></button>
-    <div style="color:var(--muted);font-size:12px;margin-top:16px;line-height:1.6">本地优先：文件都在你自己的文件夹里，不上传任何服务器。</div>
-  `, 480);
-  const seen = () => { try{ localStorage.setItem('dotmap-guide-seen','1'); }catch{} };
-  ov.querySelector('[data-g="demo"]').onclick = () => { seen(); ov.remove(); };
-  ov.querySelector('[data-g="tut"]').onclick = () => { seen(); ov.remove(); showTutorial(); };
-  const b = ov.querySelector('[data-g="open"]');
-  if (b) b.onclick = () => { seen(); ov.remove(); openProjectFolder(); };
-  if (manual) seen();
-}
 async function showFirstMapGuide(){
-  const ov = $('#first-map-guide'); if (!ov) return;
+  let ov = $('#first-map-guide'); if (!ov) return;
+  window.LiveDotUI?.closeStatus?.();
   const choices = $('#first-guide-choices'); if (!choices) return;
   const seen = () => { try{ localStorage.setItem('dotmap-guide-seen','1'); }catch{} };
   const close = () => ov.classList.remove('on');
@@ -98,24 +80,58 @@ async function showFirstMapGuide(){
   blankBtn.onclick = () => { seen(); close(); newBlankMap(); };
   // 第三入口：看看简单示例
   const demoBtn = makeChoice('demo', '看看简单示例', '只加载内置示例，不读取你的项目文件');
-  demoBtn.onclick = () => { seen(); close(); loadDemoMap(); };
+  demoBtn.onclick = () => { seen(); close(); void loadDemoMap(); };
+  // 独立底部入口：登录 / 云端地图（不影响前三项 data-first-choice 顺序）
+  let cloudWrap = ov.querySelector('#first-guide-cloud');
+  if (!cloudWrap){
+    cloudWrap = document.createElement('div');
+    cloudWrap.id = 'first-guide-cloud';
+    choices.parentElement?.appendChild(cloudWrap);
+  }
+  cloudWrap.textContent = '';
+  const cloudLink = document.createElement('a');
+  cloudLink.className = 'choice';
+  cloudLink.href = '/cloud/#/maps';
+  cloudLink.dataset.cloudEntry = '1';
+  const cloudStrong = document.createElement('strong');
+  cloudStrong.textContent = '登录 / 云端地图';
+  const cloudSpan = document.createElement('span');
+  cloudSpan.textContent = '登录后把地图保存在服务器，换设备也能继续';
+  cloudLink.append(cloudStrong, cloudSpan);
+  cloudLink.addEventListener('click', () => { seen(); });
+  cloudWrap.appendChild(cloudLink);
+  const help = document.createElement('button');
+  help.type = 'button'; help.className = 'choice'; help.textContent = tourCopy.localHelp;
+  help.onclick = showLocalHelp;
+  cloudWrap.appendChild(help);
 }
-function loadDemoMap(){
+async function loadDemoMap(){
+  if (typeof hasExistingCanvasContent === 'function' && hasExistingCanvasContent() && typeof confirmDialog === 'function'){
+    const ok = await confirmDialog({
+      title: '打开简单示例',
+      body: '当前画布已有内容，打开示例会替换当前内容。\n确认继续吗？',
+      confirmLabel: '打开示例',
+      cancelLabel: '取消',
+      danger: true,
+    });
+    if (!ok) return;
+  }
   IO.sourceDocument = null; IO.sourceVersion = null; IO.readOnly = false; IO.mapFile = null; IO.mapId = null;
   currentMapDir = '.live-dot-map';
   S = seed(); undoStack = []; redoStack = [];
-  applyName(); render(); fitView(); toast('已加载简单示例（不会读取项目文件）');
+  applyName(); render(); fitView(); syncBadge(); toast('已加载简单示例（不会读取项目文件）');
 }
-function showTutorial(){
+function showLocalHelp(){
   const ov = overlayCard(`
-    <div style="font-size:16px;font-weight:700">三分钟上手</div>
+    <div style="font-size:16px;font-weight:700">${tourCopy.localHelp}</div>
     <ol style="margin:14px 0 0;padding-left:20px;font-size:13px;line-height:1.9;color:var(--fg)">
-      <li><b>画布</b>：滚轮缩放，空格或中键拖拽平移。快捷键 V 选择、N 建节点、L 拉方案线、M 加便签。</li>
+      <li><b>画布</b>：滚轮平移，Ctrl / ⌘ 加滚轮缩放，空格或中键拖拽平移。快捷键 V 选择、N 建节点、L 拉方案线、M 加便签。</li>
       <li><b>节点与方案</b>：节点只写目标/问题/结果；每一次尝试是一条方案线——绿=成功，红=失败，灰=待验证。成功了顺手打个分（0–100），以后一眼看出哪条最值。</li>
       <li><b>文件夹即存档</b>：选择项目后，改动自动存进项目，详情写在 Markdown 里。不用的方案可以归档——只是淡出，不删数据。</li>
       <li><b>Agent 接入</b>：把 <span class="mono">agent-kit/AGENTS.snippet.md</span> 的内容追加到项目 AGENTS.md，Agent 每次会话开始就会先读地图、主动汇报「等你判断的清单」。</li>
       <li><b>安全边界</b>：Agent 只能读写当前项目文件夹；删除节点与方案线前会先问你。</li>
     </ol>
+    <p style="margin-top:12px;color:var(--muted)">本地模式下文件都在你自己的文件夹里，不上传；云端地图会保存在服务器。</p>
     <button data-g="done" style="${GUIDE_BTN};text-align:center;font-weight:600;border-color:var(--accent)">开始用</button>
   `, 520);
   ov.querySelector('[data-g="done"]').onclick = () => ov.remove();
@@ -125,7 +141,7 @@ function showTutorial(){
 // PWA:注册 service worker(file:// 双击打开时自动跳过)
 // 本地桥 loopback 页面不注册：SW 会拦截 /api/v1/*（Firefox 的 EventSource 尤其受影响），
 // 且本地协作页面的应用壳应始终来自当前桥版本，不需要离线缓存。
-if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !/^(127\.0\.0\.1|localhost|\[::1\])/.test(location.hostname)){
+if (!practiceMode && 'serviceWorker' in navigator && window.LiveDotEnv?.isOnline?.()){
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 const q = new URLSearchParams(location.search);
@@ -136,7 +152,7 @@ if (q.get('blank') === '1' || q.get('empty') === '1'){
 if (q.get('demo') === '1'){
   S = seed();
 }
-if (q.get('stress')){
+if (!practiceMode && q.get('stress')){
   // 性能压测:?stress=N 生成 N 节点 + 2N 方案线(只在内存,不写文件)
   const N = Math.max(10, +q.get('stress') || 200);
   S.nodes = []; S.edges = []; S.anns = [];
@@ -157,19 +173,52 @@ if (q.get('stress')){
   }
   S.nextNum = N+1; S.nextEdge = N*2+1;
 }
-render();
-fitView();
-if (q.get('from') === 'agent'){
-  agentWork('正在建立地图…', () => { render(); }, 1400);
-}
-boot().then(() => { // 首次使用且未自动连上项目文件夹时,显示新手引导
-  // 没有地图时只显示三个明确入口；选择过任意入口后不再打扰（dotmap-guide-seen 去重）。
-  let guideSeen = false;
-  try { guideSeen = localStorage.getItem('dotmap-guide-seen') === '1'; } catch { /* 隐私模式 */ }
-  if (!guideSeen && !window.LiveDotBridge?.active && !IO.mapFile && !q.get('blank') && !q.get('empty') && !q.get('demo') && !q.get('stress') && q.get('from') !== 'agent' && S.nodes.length === 0){
-    void showFirstMapGuide();
+if (practiceMode){
+  startPracticeTour();
+} else if (window.LiveDotCloud?.isCloudEntry?.()){
+  render();
+  fitView();
+  const projNameEl = $('#proj-name');
+  if (projNameEl) projNameEl.textContent = '正在打开…';
+  document.title = '活点地图 — 正在打开…';
+  // 云端模式：只走云端读取与自动保存，不连本地桥、不轮询本地文件、不弹首次引导
+  void window.LiveDotCloud.boot();
+} else {
+  render();
+  fitView();
+  applyName();
+  if (q.get('from') === 'agent'){
+    agentWork('正在建立地图…', () => { render(); }, 1400);
   }
-});
+  function runLocalDraftRestoreAndGuide(){
+    const restoreRes = window.LiveDotLocalDraft?.tryRestore?.();
+    if (window.LiveDotEnv?.isOnline?.() && !IO.mapFile && !q.has('demo') && !q.has('stress') && q.get('from') !== 'agent'){
+      if (window.LiveDotCanvasAccount?.isSignedIn()) window.LiveDotLocalDraft?.associateCanvasDraft?.();
+      else window.LiveDotLocalDraft?.enableCanvasAuth?.(!restoreRes?.restored && !hasExistingCanvasContent());
+    }
+    if (restoreRes?.restored){
+      document.querySelector('#first-map-guide')?.classList.remove('on');
+      return;
+    }
+    if (IO.mapFile || q.get('blank') || q.get('empty') || q.get('demo') || q.get('stress') || q.get('from') === 'agent' || S.nodes.length) return;
+    if (window.LiveDotEnv?.isOnline?.()){
+      if (!hasSeenTour()) showGuide(false);
+      return;
+    }
+    let guideSeen = false;
+    try { guideSeen = localStorage.getItem('dotmap-guide-seen') === '1'; } catch { /* 隐私模式 */ }
+    if (!guideSeen && !window.LiveDotBridge?.active){
+      void showFirstMapGuide();
+    }
+  }
+  boot().then(() => { // 首次使用且未自动连上项目文件夹时,先尝试恢复本地草稿，无草稿再显示新手引导
+    if (window.LiveDotLocalDraft?.tryRestore){
+      runLocalDraftRestoreAndGuide();
+    } else {
+      window.addEventListener('dotmap:local-draft-ready', runLocalDraftRestoreAndGuide, { once: true });
+    }
+  });
+}
 
 /* ---------- 连接状态弹窗(T9:正常/断线两态,文案定稿见 8-20 讨论 T9) ---------- */
 const LiveDotUI = (() => {
@@ -177,10 +226,26 @@ const LiveDotUI = (() => {
   let current = 'saved';
   let episodeOpen = false; // 同一次断线只自动弹一次,恢复后才复位
   let ov = null;
+  let statusPop = null;
+  let popCleanup = null;
   let standaloneSeen = false;
-  try { standaloneSeen = localStorage.getItem('dotmap-standalone-seen') === '1'; } catch { /* 隐私模式 */ }
+  if (!practiceMode) try { standaloneSeen = localStorage.getItem('dotmap-standalone-seen') === '1'; } catch { /* 隐私模式 */ }
 
-  function close(){ ov?.remove(); ov = null; }
+  function isFirstGuideVisible(){
+    return Boolean(document.querySelector('#first-map-guide.on,#tour-welcome[open]'));
+  }
+
+  function closePopoverStatus(){
+    if (popCleanup){ popCleanup(); popCleanup = null; }
+    statusPop?.remove();
+    statusPop = null;
+  }
+
+  function close(){
+    ov?.remove();
+    ov = null;
+    closePopoverStatus();
+  }
 
   function dialog({ title, body, primary, footnote }){
     close();
@@ -220,17 +285,155 @@ const LiveDotUI = (() => {
 
   function showStandalone(){
     dialog({
-      title: '单机模式',
+      title: '仅存本机',
       body: '现在内容能保存在这个文件里，但 Agent 看不到。想让 Agent 看到，双击桌面上的「活点地图」图标打开。',
       primary: { label: '知道了', onClick(){ close(); } }
     });
   }
 
+  function showOnlineUnauth(triggerEl, toggle = true){
+    if (statusPop){
+      if (toggle) closePopoverStatus();
+      return;
+    }
+    close();
+    $('#canvas-login-hint')?.remove();
+    const pop = document.createElement('div');
+    pop.id = 'status-popover';
+    pop.className = 'status-popover';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-modal', 'false');
+    pop.setAttribute('aria-label', '还没有保存到云端');
+
+    const title = document.createElement('div');
+    title.className = 'sp-title';
+    title.textContent = '还没有保存到云端';
+
+    const body = document.createElement('div');
+    body.className = 'sp-body';
+    body.textContent = '登录后可以保存这张地图，换手机或电脑也能继续。';
+
+    const note = document.createElement('div');
+    note.className = 'sp-note';
+    const draftStatus = window.LiveDotLocalDraft?.getStatus?.();
+    if (draftStatus?.conflict){
+      note.textContent = draftStatus.corrupt
+        ? '原草稿数据已损坏，为避免覆盖原数据，本次改动暂未写入。'
+        : '另一个标签页已更新此地图，本页改动未覆盖它。';
+    } else if (draftStatus && (draftStatus.failed || !draftStatus.canSave)){
+      note.textContent = '现在刷新页面会丢失内容。';
+    } else {
+      note.textContent = '内容只存在这个浏览器里。';
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'sp-actions';
+
+    const primary = document.createElement('button');
+    primary.type = 'button';
+    primary.className = 'sp-btn primary';
+    primary.textContent = '登录 / 注册';
+    primary.addEventListener('click', () => {
+      const targetUrl = window.LiveDotLocalDraft?.canvasAuthUrl?.(hasExistingCanvasContent());
+      if (targetUrl === null){
+        note.textContent = '本地草稿未能保存，请先导出文件。';
+        return;
+      }
+      closePopoverStatus();
+      location.assign(targetUrl || '/cloud/#/login');
+    });
+
+    const secondary = document.createElement('button');
+    secondary.type = 'button';
+    secondary.className = 'sp-btn';
+    secondary.textContent = '先不登录';
+    secondary.addEventListener('click', () => {
+      closePopoverStatus();
+      triggerEl?.focus?.();
+    });
+
+    const exportButton = document.createElement('button');
+    exportButton.type = 'button';
+    exportButton.className = 'sp-btn';
+    exportButton.textContent = '导出文件';
+    exportButton.addEventListener('click', () => { void exportMap(); });
+
+    actions.append(primary, exportButton, secondary);
+    pop.append(title, body, note, actions);
+    document.body.appendChild(pop);
+    statusPop = pop;
+
+    const anchor = triggerEl || document.querySelector('#project-pill');
+    if (anchor){
+      const rect = anchor.getBoundingClientRect();
+      const popWidth = Math.min(312, Math.max(220, window.innerWidth - 16));
+      pop.style.width = `${popWidth}px`;
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - popWidth - 8));
+      pop.style.left = `${left}px`;
+      pop.style.top = `${Math.round($('#topbar').getBoundingClientRect().bottom + 6)}px`;
+    }
+
+    const onOutside = (e) => {
+      const t = e.target;
+      if (pop.contains(t) || triggerEl?.contains(t) || t === document.querySelector('#sync-dot') || t === document.querySelector('#sync-label')) return;
+      closePopoverStatus();
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape'){
+        closePopoverStatus();
+        triggerEl?.focus?.();
+      }
+    };
+    document.addEventListener('pointerdown', onOutside);
+    document.addEventListener('keydown', onKey);
+    popCleanup = () => {
+      document.removeEventListener('pointerdown', onOutside);
+      document.removeEventListener('keydown', onKey);
+    };
+    primary.focus();
+  }
+
+  function hasLocalDraftKeySync(){
+    try {
+      if (window.LiveDotLocalDraft?.hasPendingDraft?.()) return true;
+      const params = new URLSearchParams(location.search);
+      if (params.get('cloud')?.trim() || params.get('blank') === '1' || params.get('empty') === '1' || params.get('demo') === '1' || params.get('stress') || params.get('from') === 'agent') return false;
+      const raw = localStorage.getItem('live-dot-map:map');
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      return Boolean(parsed && parsed.schema === 1 && parsed.document && typeof parsed.document === 'object' && parsed.metadata?.demoOnly !== true);
+    } catch { return false; }
+  }
+
+  function showDraftIssueDialog(draftStatus){
+    if (draftStatus?.conflict){
+      dialog({
+        title: '草稿冲突',
+        body: draftStatus.corrupt
+          ? '原草稿数据已损坏，为避免覆盖原数据，本次改动暂未写入。'
+          : '另一个标签页刚更新了这张地图。为避免覆盖对方的新内容，本页改动暂未写入。刷新可查看最新草稿。',
+        primary: { label: '知道了', onClick(){ close(); } }
+      });
+      return;
+    }
+    dialog({
+      title: '未能保存',
+      body: '浏览器禁止存储或空间已满，现在刷新页面会丢失内容。',
+      primary: { label: '知道了', onClick(){ close(); } }
+    });
+  }
+
   function onStatusChange(state){
+    if (window.LiveDotCloud?.isCloudEntry?.()) return;
     current = state;
     if (ONLINE.has(state)){ episodeOpen = false; close(); return; }
-    // 无桥直开文件 = 单机模式,仅首次提示;有桥时的 fallback(导入旧文件等)不弹。
+    // 首次引导显示期间不弹任何状态弹窗，也不提前消耗单机提示标记。
+    if (isFirstGuideVisible()) return;
+    if (state === 'readonly' || state === 'conflict') return;
+    // 线上未登录不自动弹窗；本机直开文件仅首次提示，且恢复本地草稿时不弹提示打断。
     if (state === 'fallback'){
+      if (window.LiveDotEnv?.isOnline?.()) return;
+      if (window.LiveDotLocalDraft?.wasRestored?.() || hasLocalDraftKeySync()) return;
       if (!window.LiveDotBridge?.active && !standaloneSeen){
         standaloneSeen = true;
         try { localStorage.setItem('dotmap-standalone-seen', '1'); } catch { /* 隐私模式 */ }
@@ -238,22 +441,129 @@ const LiveDotUI = (() => {
       }
       return;
     }
-    // conflict 不是断线(语义是双方同时改了),不弹断线窗,详情留在状态点 hover。
     if ((state === 'offline' || state === 'error') && !episodeOpen){
       episodeOpen = true;
       showOffline();
     }
   }
 
-  /* 点状态灯:断线类状态重新打开指引;其余(含 conflict)交给调用方 toast */
-  function openStatus(){
-    if (ONLINE.has(current) || current === 'conflict') return false;
-    if (current === 'fallback' && !window.LiveDotBridge?.active){ showStandalone(); return true; }
+  /* 点状态灯或状态文字:线上未登录打开贴顶栏小面板,本机打开说明,断线重开指引 */
+  function openStatus(triggerEl){
+    if (ONLINE.has(current) || current === 'conflict' || current === 'readonly') return false;
+    if (current === 'fallback'){
+      if (window.LiveDotEnv?.isOnline?.()){
+        showOnlineUnauth(triggerEl || document.querySelector('#sync-label') || document.querySelector('#sync-dot'));
+        return true;
+      }
+      if (!window.LiveDotBridge?.active){
+        const draftStatus = window.LiveDotLocalDraft?.getStatus?.();
+        if (draftStatus && (draftStatus.conflict || draftStatus.failed || !draftStatus.canSave)){
+          showDraftIssueDialog(draftStatus);
+          return true;
+        }
+        showStandalone();
+        return true;
+      }
+      return false;
+    }
     showOffline();
     return true;
   }
 
-  return { onStatusChange, openStatus };
+  return { onStatusChange, openStatus, closeStatus: close, showOnlineUnauth };
 })();
 window.LiveDotUI = LiveDotUI;
+
+const CanvasAccount = (() => {
+  const online = Boolean(window.LiveDotEnv?.isOnline?.()) && !practiceMode;
+  const cloud = Boolean(window.LiveDotCloud?.isCloudEntry?.());
+  let signedIn = false;
+  let noticeShown = false;
+  let button = null;
+  const offersLoginHint = () => online && !cloud && !signedIn && !q.has('demo') && !q.has('stress');
+  if (online){
+    const home = document.createElement('a');
+    home.id = 'canvas-home';
+    home.href = '/';
+    home.setAttribute('aria-label', '首页');
+    home.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
+      stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m3 10 9-7 9 7M5 9v11h5v-6h4v6h5V9"/>
+    </svg><span>首页</span>`;
+    $('#project-pill').before(home);
+    button = document.createElement('a');
+    button.id = 'canvas-account';
+    button.className = 'sp-btn primary';
+    button.textContent = '登录 / 注册';
+    button.href = cloud ? window.LiveDotCloud.loginUrl() : '/cloud/#/login';
+    button.addEventListener('click', event => {
+      if (signedIn || cloud) return;
+      event.preventDefault();
+      LiveDotUI.showOnlineUnauth(button);
+    });
+    $('#project-pill').after(button);
+    function checkSession(){
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1800);
+      fetch('/api/auth/me', { credentials:'same-origin', cache:'no-store', signal:controller.signal })
+        .then(response => response.ok ? response.json() : null)
+        .then(user => {
+          if (user?.id){
+            window.LiveDotCanvasAccount?.signedIn();
+            return;
+          }
+          signedIn = false;
+          button.textContent = '登录 / 注册';
+          button.href = '/cloud/#/login';
+        })
+        .catch(() => {})
+        .finally(() => clearTimeout(timer));
+    }
+    if (!cloud) checkSession();
+    window.addEventListener('pageshow', event => {
+      if (!event.persisted || cloud) return;
+      window.LiveDotLocalDraft?.resetCanvasAuth?.();
+      checkSession();
+    });
+  }
+  return {
+    signedIn(){
+      signedIn = true;
+      if (online && !cloud) window.LiveDotLocalDraft?.associateCanvasDraft?.();
+      $('#canvas-login-hint')?.remove();
+      if (!button) return;
+      button.textContent = '我的地图';
+      button.href = '/cloud/#/maps';
+    },
+    isSignedIn: () => signedIn,
+    saveShortcut(){
+      if (!online || cloud || signedIn) return false;
+      LiveDotUI.showOnlineUnauth(button, false);
+      return true;
+    },
+    offersLoginHint,
+    nodeAdded(){
+      if (!offersLoginHint() || noticeShown || S.nodes.length !== 3) return;
+      try {
+        if (localStorage.getItem('dotmap-third-node-login') === '1') return;
+        localStorage.setItem('dotmap-third-node-login', '1');
+      } catch { /* At most once per page if browser storage is disabled. */ }
+      noticeShown = true;
+      const hint = document.createElement('div');
+      hint.id = 'canvas-login-hint';
+      hint.className = 'status-popover';
+      const text = document.createElement('span');
+      text.setAttribute('role', 'status');
+      text.textContent = '登录后可以保存这张地图。';
+      const dismiss = document.createElement('button');
+      dismiss.type = 'button';
+      dismiss.className = 'sp-btn';
+      dismiss.textContent = '关闭';
+      dismiss.addEventListener('click', () => hint.remove());
+      hint.append(text, dismiss);
+      document.body.append(hint);
+    },
+  };
+})();
+window.LiveDotCanvasAccount = CanvasAccount;
 

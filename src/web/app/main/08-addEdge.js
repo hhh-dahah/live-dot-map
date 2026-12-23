@@ -13,6 +13,7 @@ function scheduleRender(){
   renderFrame = requestAnimationFrame(() => { renderFrame = 0; render(); });
 }
 addEventListener('pointermove', ev => {
+  if (ev.pointerType === 'touch') return;
   // 自绘十字准星跟随:工具模式下显示,悬停 UI(工具栏/面板/菜单/输入框)时隐藏
   crosshairEl.style.setProperty('--cx', ev.clientX + 'px');
   crosshairEl.style.setProperty('--cy', ev.clientY + 'px');
@@ -38,7 +39,7 @@ addEventListener('pointermove', ev => {
   if (drag.type === 'pan'){
     S.view.x = drag.ox + ev.clientX - drag.sx;
     S.view.y = drag.oy + ev.clientY - drag.sy;
-    applyView();
+    applyView(); markViewTouched();
   } else if (drag.type === 'marquee'){
     const x = Math.min(drag.sx, ev.clientX), y = Math.min(drag.sy, ev.clientY);
     marqueeEl.style.left = x+'px'; marqueeEl.style.top = y+'px';
@@ -98,6 +99,7 @@ addEventListener('pointermove', ev => {
   }
 });
 addEventListener('pointerup', ev => {
+  if (ev.pointerType === 'touch') return;
   if (drag && drag.type === 'marquee'){
     marqueeEl.style.display = 'none';
     const x1 = Math.min(drag.sx, drag.ex ?? drag.sx), y1 = Math.min(drag.sy, drag.ey ?? drag.sy);
@@ -201,6 +203,7 @@ addEventListener('pointerup', ev => {
     else if (drag.wasSel) editAnn(drag.a);          // 已选中再点:行内编辑
     else if (S.selAnn !== drag.a.id){ S.selAnn = drag.a.id; render(); } // 首次点击:紫色选中
   }
+  if (practiceMode && drag?.type === 'pan' && Math.hypot(S.view.x - drag.ox, S.view.y - drag.oy) >= 8) practicePanFinished();
   if (drag && drag.type === 'pan' && Math.hypot(ev.clientX - drag.sx, ev.clientY - drag.sy) < 4
       && ev.target === viewport){ S.selAnn = null; select(null); clearMulti(); render(); }
   drag = null; viewport.classList.remove('panning');
@@ -233,6 +236,8 @@ viewport.addEventListener('wheel', ev => {
 }, { passive:false });
 viewport.addEventListener('contextmenu', ev => {
   ev.preventDefault();
+  if (practiceMode) return;
+  if (ev.pointerType === 'touch' || ev.sourceCapabilities?.firesTouchEvents) return;
   if (ev.target.closest('.chrome,#panel,#popover,.menu')) return;
   const nodeEl = ev.target.closest('.node'), edgeEl = ev.target.closest('[data-edge]');
   if (nodeEl) nodeMenu(nodeById(nodeEl.dataset.id), ev.clientX, ev.clientY);
@@ -240,6 +245,7 @@ viewport.addEventListener('contextmenu', ev => {
   else canvasMenu(ev.clientX, ev.clientY);
 });
 world.addEventListener('dblclick', ev => {
+  if (ev.sourceCapabilities?.firesTouchEvents) return;
   // 双击方案线任意位置:行内重命名(主要靠 pointerup 的 lastClick 手动识别,这里兜底 DOM 未重建的场景)
   const gEl = ev.target.closest('[data-edge]');
   if (gEl){
@@ -269,6 +275,11 @@ $('#redo').onclick = () => redo();
 
 /* ---------- 快捷键 ---------- */
 addEventListener('keydown', ev => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's' && !ev.altKey && !ev.shiftKey &&
+      window.LiveDotCanvasAccount?.saveShortcut()){
+    ev.preventDefault();
+    return;
+  }
   if (ev.target.matches('input,textarea,[contenteditable="true"]')) return;
   const k = ev.key.toLowerCase();
   if (ev.code === 'Space'){ spaceDown = true; viewport.style.cursor = 'grab'; }

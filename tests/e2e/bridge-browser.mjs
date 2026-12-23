@@ -108,6 +108,7 @@ for (const [name, descriptor] of Object.entries(engines)) {
   const browser = await descriptor.engine.launch({ headless: true, ...descriptor.options });
   try {
     const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     page.on('console', (message) => { if (message.type() === 'error') errors.push(`console: ${message.text()}`); });
@@ -131,7 +132,7 @@ for (const [name, descriptor] of Object.entries(engines)) {
       throw new Error(`${name}: bridge inactive ${JSON.stringify(state)}; ${errors.join('; ')}`, { cause: error });
     }
     try {
-      await page.waitForFunction(() => document.querySelector('#sync-label')?.textContent === '已保存', undefined, { timeout: 5_000 });
+      await page.waitForFunction(() => document.querySelector('#sync-label')?.textContent === '正常', undefined, { timeout: 5_000 });
     } catch (error) {
       const state = await page.evaluate(() => ({ label: document.querySelector('#sync-label')?.textContent, title: document.querySelector('#sync-dot')?.getAttribute('title'), pill: document.querySelector('#project-pill')?.innerText }));
       throw new Error(`${name}: save badge mismatch ${JSON.stringify(state)}; ${errors.join('; ')}`, { cause: error });
@@ -168,7 +169,7 @@ for (const [name, descriptor] of Object.entries(engines)) {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.LiveDotBridge?.active === true, undefined, { timeout: 15_000 });
     await page.waitForFunction((nodeId) => window.LiveDotApp?.serialize()?.nodes?.some((node) => node.id === nodeId), createdNodeId);
-    assert.equal(await page.locator('#sync-label').textContent(), '已保存', `${name}: refresh lost strong collaboration state`);
+    assert.equal(await page.locator('#sync-label').textContent(), '正常', `${name}: refresh lost strong collaboration state`);
 
     // Markdown is a real editable document in strong mode. A failed write
     // keeps the editor open with an explicit retry path, then the retry saves.
@@ -198,12 +199,12 @@ for (const [name, descriptor] of Object.entries(engines)) {
     await markdownSave.click();
     const markdownPath = join(data, 'maps', 'default', 'nodes', createdNodeId, 'index.md');
     assert.match(await waitForFileText(markdownPath, '可编辑且可保存。'), /可编辑且可保存。/, `${name}: Markdown retry did not write the document`);
-    await page.getByRole('button', { name: '关闭', exact: true }).click();
+    await page.getByRole('button', { name: '关闭侧栏', exact: true }).click();
 
     // Right-click semantics promote a node itself to an unresolved problem;
     // the rendered node keeps the explicit red problem visual after saving.
     await page.locator(`.node[data-id="${createdNodeId}"]`).click({ button: 'right' });
-    await page.locator('#menu button[data-mi="problem"]').click();
+    await page.getByRole('button', { name: '设为问题节点', exact: true }).click();
     await page.waitForFunction((nodeId) => window.LiveDotApp?.serialize()?.nodes?.find((node) => node.id === nodeId)?.kind === 'problem', createdNodeId);
     await page.waitForFunction(async (nodeId) => {
       const snapshot = await window.LiveDotBridge.readSnapshot();
@@ -228,7 +229,18 @@ for (const [name, descriptor] of Object.entries(engines)) {
     assert.match(await page.locator('#panel-body').innerText(), /Agent · codex创建/, `${name}: Agent node source is not visible`);
     const revisionBeforeCanvasAnnotation = JSON.parse(await readFile(mapPath, 'utf8')).revision;
     await page.locator('#toolbar [data-tool="ann"]').click();
-    await page.locator('#viewport').click({ position: { x: 900, y: 650 }, force: true });
+    const blank = await page.evaluate(() => {
+      for (let y = 180; y < innerHeight - 100; y += 40) {
+        for (let x = 180; x < innerWidth - 100; x += 40) {
+          const hit = document.elementFromPoint(x, y);
+          if (hit?.closest('#viewport') && !hit.closest('.node,[data-edge],.ann,.chrome,#panel,#popover,.menu')) return { x, y };
+        }
+      }
+      return null;
+    });
+    assert.ok(blank, `${name}: no visible blank canvas for annotation`);
+    await page.mouse.click(blank.x, blank.y);
+    assert.ok(await page.evaluate(() => S.anns.some((ann) => ann.target?.kind === 'canvas')), `${name}: canvas click did not create an annotation`);
     // 连续保存（问题节点 + 画布标注）可能共用窗口：等待「revision 递增 且 文件包含
     // 本次 canvas 标注」的落盘，而不是仅 revision 数字（避免被上一次保存满足）。
     const annDeadline = Date.now() + 10_000;
@@ -248,7 +260,7 @@ for (const [name, descriptor] of Object.entries(engines)) {
       console.log(`[debug] ${name}: FAIL before=${revisionBeforeCanvasAnnotation} savedRev=${saved.revision} page=${JSON.stringify(pageState)}`);
     }
     assert.ok(saved.anns.some((ann) => ann.target?.kind === 'canvas'), `${name}: canvas annotation was not persisted`);
-    await page.waitForFunction(() => document.querySelector('#sync-label')?.textContent === '已保存');
+    await page.waitForFunction(() => document.querySelector('#sync-label')?.textContent === '正常');
     const curation = await page.evaluate(async () => {
       const plan = await window.LiveDotBridge.planConsolidation({ maxSuggestions: 12 });
       const validation = await window.LiveDotBridge.callTool('map_validate');
@@ -286,7 +298,7 @@ for (const [name, descriptor] of Object.entries(engines)) {
     assert.equal(curated.revision, saved.revision + 1, `${name}: curation was not exactly one revision`);
     assert.equal(curated.edges.find((edge) => edge.id === 'e1')?.archived, true, `${name}: curation command did not archive failed branch`);
     assert.notEqual(curated.edges.find((edge) => edge.id === 'e2')?.archived, true, `${name}: unselected suggestion was applied`);
-    await page.waitForFunction(() => document.querySelector('#sync-label')?.textContent === '已保存');
+    await page.waitForFunction(() => document.querySelector('#sync-label')?.textContent === '正常');
 
     // A stale curation cannot leave the green saved badge behind.
     const conflictState = await page.evaluate(async (revision) => {
@@ -305,7 +317,7 @@ for (const [name, descriptor] of Object.entries(engines)) {
     await page.click('#curation-recover');
     const restored = await waitRevision(mapPath, curated.revision + 1);
     assert.notEqual(restored.edges.find((edge) => edge.id === 'e1')?.archived, true, `${name}: checkpoint did not restore archived edge`);
-    await page.waitForFunction(() => document.querySelector('#sync-label')?.textContent === '已保存');
+    await page.waitForFunction(() => document.querySelector('#sync-label')?.textContent === '正常');
 
     // ---- T3c（C8）：复制引用给 Agent：文本含 id 与 md 路径，菜单项可达 ----
     const refTexts = await page.evaluate(() => {
@@ -379,7 +391,7 @@ for (const [name, descriptor] of Object.entries(engines)) {
       return { name: window.LiveDotApp.serialize().name, label: document.querySelector('#sync-label')?.textContent };
     }, projectB);
     assert.equal(switchState.name, '切换目标项目', `${name}: canvas did not reload switched project`);
-    assert.equal(switchState.label, '已保存', `${name}: switch project did not settle on saved`);
+    assert.equal(switchState.label, '正常', `${name}: switch project did not settle on saved`);
     const bRevisionBefore = JSON.parse(await readFile(mapPathB, 'utf8')).revision;
     await page.locator('#toolbar [data-tool="node"]').click();
     await page.locator('#viewport').click({ position: { x: 500, y: 400 }, force: true });
@@ -399,7 +411,7 @@ for (const [name, descriptor] of Object.entries(engines)) {
       }));
       throw new Error(`${name}: switched project did not persist ${JSON.stringify(diagnostic)}; ${errors.join('; ')}`, { cause: error });
     }
-    await page.waitForFunction(() => document.querySelector('#sync-label')?.textContent === '已保存');
+    await page.waitForFunction(() => document.querySelector('#sync-label')?.textContent === '正常');
 
     // ---- T3b（C5/C6）：项目/地图弹层结构、移除导出图片、项目弹层含最近项目 ----
     // v2 把「工作区 / 地图」两组从 ⋯ 菜单拆到顶栏两个弹层：选择项目、切换地图。

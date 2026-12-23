@@ -65,7 +65,7 @@ function removeExistingCsp(source) {
   return source
     .replace(/\s*<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '')
     .replace(/\s*<!-- v2 状态：Agent 自动读取和并发保护未启用时降级；本地草稿可恢复 -->/g, '')
-    .replace(/\s*<script\b[^>]*data-dotmap-(?:fallback|pack|bridge|runtime)=["']v2["'][^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/\s*<script\b[^>]*data-dotmap-(?:env|sw-update|cloud-draft|fallback|pack|bridge|runtime)=["']v2["'][^>]*>[\s\S]*?<\/script>/gi, '')
     .replace(/\s*\/\* live-dot-map-v2:integration:start \*\/[\s\S]*?\/\* live-dot-map-v2:integration:end \*\//g, '');
 }
 
@@ -128,6 +128,36 @@ scheduleSave = function(){
 };
 window.LiveDotApp = {
   serialize,
+  getIO(){
+    return typeof IO === 'undefined' ? null : {
+      hasDir: Boolean(IO.dir),
+      hasMapFile: Boolean(IO.mapFile),
+      readOnly: Boolean(IO.readOnly),
+      hasSourceDocument: Boolean(IO.sourceDocument),
+    };
+  },
+  restoreLocalDraft(doc){
+    if (typeof deserialize !== 'function') return false;
+    const isV2 = Number(doc?.version) === 2;
+    if (typeof IO !== 'undefined'){
+      IO.sourceDocument = isV2 ? JSON.parse(JSON.stringify(doc)) : null;
+      IO.sourceVersion = isV2 ? 2 : null;
+      IO.readOnly = false;
+      IO.silent = true;
+    }
+    try {
+      deserialize(doc);
+    } finally {
+      if (typeof IO !== 'undefined') IO.silent = false;
+    }
+    if (typeof applyName === 'function') applyName();
+    if (typeof render === 'function') render();
+    if (typeof renderPanel === 'function') renderPanel();
+    if (doc?.view && typeof applyView === 'function') applyView();
+    else if (typeof fitView === 'function') fitView();
+    if (typeof syncBadge === 'function') syncBadge();
+    return true;
+  },
   load(document){
     acceptMapDocument(document, 'bridge');
     // 桥接加载是异步的；只有项目里出现真实内容（不止模板节点）时空白引导才让位。
@@ -140,10 +170,43 @@ window.LiveDotApp = {
     let dot = document.querySelector('#sync-dot');
     if (!dot){ syncBadge(); dot = document.querySelector('#sync-dot'); }
     let label = document.querySelector('#sync-label');
-    if (!label){ label = document.createElement('span'); label.id='sync-label'; label.style.cssText='font-size:11px;color:var(--muted);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'; document.querySelector('#project-pill').insertBefore(label, document.querySelector('#proj-menu-btn')); }
-    const states = {draft:['var(--success)','正常'],saving:['var(--success)','正常'],saved:['var(--success)','正常'],dirty:['var(--warn)','待保存'],offline:['var(--danger)','断线'],conflict:['var(--danger)','冲突'],error:['var(--danger)','异常'],fallback:['var(--danger)','降级']};
-    const current = states[state] || ['var(--warn)','未知状态']; dot.style.background=current[0]; dot.title=(detail || current[1]) + (typeof agentActivityLine === 'function' ? agentActivityLine() : ''); label.textContent=current[1];
-    try{ window.LiveDotUI?.onStatusChange?.(state, detail); }catch{ /* 状态弹窗是附加能力，不能影响主流程 */ }
+    if (!label){
+      label = document.createElement('button');
+      label.id = 'sync-label';
+      label.type = 'button';
+      label.addEventListener('click', () => {
+        if (window.LiveDotCloud?.isCloudEntry?.()){ window.LiveDotCloud.onStatusClick?.(); return; }
+        if (!window.LiveDotUI?.openStatus?.(label)) toast(dot?.title || label.title || '连接状态');
+      });
+      document.querySelector('#project-pill')?.insertBefore(label, document.querySelector('#proj-menu-btn'));
+    }
+    const isOnline = Boolean(window.LiveDotEnv?.isOnline?.());
+    const effectiveState = state === 'fallback' && typeof IO !== 'undefined' && IO.readOnly ? 'readonly' : state;
+    const draftStatus = effectiveState === 'fallback' ? window.LiveDotLocalDraft?.getStatus?.() : null;
+    const fallbackColor = draftStatus?.conflict ? 'var(--warn)' : (draftStatus && (draftStatus.failed || !draftStatus.canSave) ? 'var(--danger)' : 'var(--pending)');
+    const fallbackLabel = draftStatus?.conflict ? '冲突' : (draftStatus && (draftStatus.failed || !draftStatus.canSave) ? '未保存' : (isOnline ? '本地草稿' : '仅存本机'));
+    const fallbackDetail = draftStatus?.conflict
+      ? (draftStatus.corrupt ? '原草稿数据已损坏，为避免覆盖原数据，本次改动暂未写入' : '另一个标签页已更新草稿，本页改动未覆盖它')
+      : (draftStatus && (draftStatus.failed || !draftStatus.canSave) ? '浏览器禁止存储或空间已满，改动未能保存，刷新会丢失内容' : detail);
+    const states = {
+      draft:['var(--success)','正常'],
+      saving:['var(--success)','正常'],
+      saved:['var(--success)','正常'],
+      dirty:['var(--warn)','待保存'],
+      offline:['var(--danger)','断线'],
+      conflict:['var(--danger)','冲突'],
+      error:['var(--danger)','异常'],
+      readonly:['var(--warn)','只读'],
+      fallback:[fallbackColor, fallbackLabel],
+    };
+    const current = states[effectiveState] || ['var(--warn)','未知状态'];
+    dot.style.background = current[0];
+    const titleText = ((effectiveState === 'fallback' ? fallbackDetail : detail) || current[1]) + (typeof agentActivityLine === 'function' ? agentActivityLine() : '');
+    dot.title = titleText;
+    label.title = titleText;
+    label.textContent = current[1];
+    label.setAttribute('aria-label', '状态：' + current[1]);
+    try{ window.LiveDotUI?.onStatusChange?.(effectiveState, detail); }catch{ /* 状态弹窗是附加能力，不能影响主流程 */ }
   },
   // 桥客户端需要用户拍板时用的确认框；cancelLabel 传 null 只留一个按钮。
   confirm(options){
@@ -214,9 +277,12 @@ export async function buildApp(options = {}) {
   html = headMarker.test(html)
     ? html.replace(headMarker, (match) => `${match}\n${cspMeta}\n${modeMarker}`)
     : html.replace(/<head[^>]*>/i, (match) => `${match}\n${cspMeta}`);
+  const envBundle = (await bundle('src/web/env.mjs')).replace(/<\/script/gi, '<\\/script');
+  const swUpdateBundle = (await bundle('src/web/sw-update.mjs')).replace(/<\/script/gi, '<\\/script');
+  const cloudDraftBundle = (await bundle('src/web/cloud-draft.mjs')).replace(/<\/script/gi, '<\\/script');
   const fallback = (await bundle('src/web/fallback-document.mjs')).replace(/<\/script/gi, '<\\/script');
   const pack = (await bundle('src/web/memory-pack.mjs')).replace(/<\/script/gi, '<\\/script');
-  const headScripts = `<script nonce="${nonce}" data-dotmap-fallback="v2">${fallback}</script>\n<script nonce="${nonce}" data-dotmap-pack="v2">${pack}</script>`;
+  const headScripts = `<script nonce="${nonce}" data-dotmap-env="v2">${envBundle}</script>\n<script nonce="${nonce}" data-dotmap-sw-update="v2">${swUpdateBundle}</script>\n<script nonce="${nonce}" data-dotmap-cloud-draft="v2">${cloudDraftBundle}</script>\n<script nonce="${nonce}" data-dotmap-fallback="v2">${fallback}</script>\n<script nonce="${nonce}" data-dotmap-pack="v2">${pack}</script>`;
   html = html.replace(/<script\b/i, `${headScripts}\n<script`);
   const bridge = (await bundle('src/web/bridge-client.ts')).replace(/<\/script/gi, '<\\/script');
   const runtime = (await bundle('src/web/runtime.mjs')).replace(/<\/script/gi, '<\\/script');

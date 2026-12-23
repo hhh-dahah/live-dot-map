@@ -143,8 +143,12 @@ body:not(.show-nums-badge) .node .nbadge.num{display:none}
 /* 工具栏在地图可见区（topbar内）绝对居中；窄屏退回流式居中；编辑器打开时彻底隐藏以免遮挡 */
 #topbar>#toolbar{flex:none;position:absolute;left:50%;transform:translateX(-50%)}
 body.is-editing #topbar>#toolbar,#panel.editing ~ #topbar>#toolbar,body:has(#panel.editing) #topbar>#toolbar{display:none !important}
-#sync-dot{appearance:none;border:0;padding:0;background:var(--danger);cursor:pointer}
-#sync-dot:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+#sync-dot{position:relative;appearance:none;border:0;padding:0;width:8px;height:8px;border-radius:50%;flex:none;background:var(--pending);cursor:pointer}
+#sync-dot::after{content:'';position:absolute;inset:-18px -6px}
+#sync-dot:focus-visible{outline:3px solid var(--focus,var(--accent));outline-offset:3px}
+#sync-label{display:inline-flex;align-items:center;height:44px;padding:0 6px;margin:0;border:0;border-radius:6px;background:none;font-size:11px;line-height:1;color:var(--muted);white-space:nowrap;flex:none;cursor:pointer}
+#sync-label:hover{color:var(--fg)}
+#sync-label:focus-visible{outline:3px solid var(--focus,var(--accent));outline-offset:-2px}
 #zoombar{left:12px;bottom:12px;padding:4px;gap:2px}
 #zoombar .zoomv{min-width:48px;text-align:center;font-variant-numeric:tabular-nums;
   color:var(--muted);border-radius:6px;height:28px;line-height:28px;font-size:12px}

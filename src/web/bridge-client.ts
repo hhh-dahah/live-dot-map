@@ -10,6 +10,10 @@ declare global {
       refreshAgentStatus?(): Promise<JsonMap | null>;
       confirm?(options: { title: string; body: string; confirmLabel?: string; cancelLabel?: string | null; danger?: boolean }): Promise<boolean>;
     };
+    LiveDotEnv?: {
+      isLoopbackHost(hostname: string): boolean;
+      isOnline(loc?: Location): boolean;
+    };
     LiveDotBridge?: BridgeClient;
   }
 }
@@ -405,7 +409,11 @@ export class BridgeClient {
   async initialize(): Promise<void> {
     if (!window.LiveDotApp) return;
     const url = new URL(location.href);
-    const isLoopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(url.hostname);
+    // 云端模式（?cloud=<id>）绝不连接本地桥，也不覆盖云端状态提示。
+    if (url.searchParams.get('tour') === '1' || url.searchParams.get('cloud')?.trim()) return;
+    const isLoopback = window.LiveDotEnv?.isLoopbackHost
+      ? window.LiveDotEnv.isLoopbackHost(url.hostname)
+      : ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(url.hostname.toLowerCase());
     const token = url.searchParams.get('token');
     const requestedProjectRoot = url.searchParams.get('project') || sessionStorage.getItem('live-dot-map-project');
     this.projectHandle = sessionStorage.getItem('live-dot-map-project-handle') || '';

@@ -3,6 +3,7 @@ import { cp, mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { build } from 'esbuild';
 import { buildApp } from './build-app.mjs';
+import { buildCloudWeb } from './build-cloud-web.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const deploy = resolve(root, '.deploy');
@@ -18,6 +19,7 @@ await writeFile(resolve(deploy, '.assetsignore'), [
   '',
 ].join('\n'), 'utf8');
 await buildApp({ input: resolve(root, 'app.html'), output: resolve(deploy, 'app.html') });
+await cp(resolve(root, 'sw.js'), resolve(deploy, 'sw.js'));
 await build({
   entryPoints: [resolve(root, 'src/cli/livedot.ts')],
   outfile: resolve(deploy, 'livedot.mjs'),
@@ -30,4 +32,5 @@ await build({
   legalComments: 'none',
 });
 await cp(resolve(root, 'agent-kit'), resolve(deploy, 'agent-kit'), { recursive: true, force: true });
-console.log('已校验生成 .deploy/app.html、.deploy/livedot.mjs 与 .deploy/agent-kit/（未部署）');
+await buildCloudWeb();
+console.log('已校验生成 .deploy/app.html、.deploy/livedot.mjs、.deploy/agent-kit/ 与 .deploy/cloud/（未部署）');

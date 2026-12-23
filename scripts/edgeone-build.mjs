@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { cp, rm } from 'node:fs/promises';
+import { cp, readFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
@@ -22,4 +23,16 @@ for (const file of [
   // CloudBase 静态托管（平台备案域名），EdgeOne 输出不再携带它。
   'windows-installer/payload/livedot-bridge-win-x64.exe',
 ]) await rm(resolve(output, file), { force: true });
-console.log('EdgeOne static output prepared: release-only binaries excluded');
+if (!existsSync(resolve(output, 'cloud', 'index.html'))) {
+  throw new Error('缺少 .edgeone-deploy/cloud/index.html，请先运行 npm run build:cloud');
+}
+for (const file of ['app.html', 'sw.js']) {
+  const [published, source] = await Promise.all([
+    readFile(resolve(output, file)),
+    readFile(resolve(root, file)),
+  ]);
+  if (!published.equals(source)) {
+    throw new Error(`.edgeone-deploy/${file} differs from root ${file}`);
+  }
+}
+console.log('EdgeOne static output prepared: release-only binaries excluded, /cloud/ verified');

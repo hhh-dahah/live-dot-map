@@ -4,6 +4,8 @@
    数据 → 渲染:state(S) 是唯一事实源;render() 全量重建世界层。
    ===================================================================== */
 
+const practiceMode = Boolean(window.LiveDotEnv?.isPractice?.());
+
 /* ---------- 图标 ---------- */
 const I = {
   hand:'<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M7.5 15.5c-2 0-3.4-1.2-4.1-3.2l-.9-2.6c-.2-.5.1-1.1.6-1.3.5-.1 1 .1 1.2.6l.5 1.3V5.2a.9.9 0 0 1 1.8 0V4a.9.9 0 0 1 1.8 0v.8a.9.9 0 0 1 1.8 0v5c0 .4.5.5.7.2l.8-1.1c.3-.4.9-.5 1.3-.2.4.3.5.8.3 1.2l-1.6 2.9c-.8 1.6-2.2 2.7-4.2 2.7Z" stroke-linejoin="round"/></svg>',
@@ -52,6 +54,7 @@ const sourceBlock = object => (object.createdBy || object.updatedBy)
   ? field('来源', `<div class="v" style="cursor:default">${esc(actorLabel(object.createdBy))}创建${object.updatedBy ? ` · ${esc(actorLabel(object.updatedBy))}更新` : ''}</div>`)
   : '';
 const seed = () => ({
+  name:'示例地图',
   view:{x:0,y:0,k:1},
   routes:[
     {id:'r1', name:'动态壁纸',   source:null},
@@ -166,18 +169,22 @@ function applyView(){
   world.classList.toggle('lod-overview', S.nodes.length >= 500 && S.view.k < .2 && !!document.querySelector('#overview-canvas'));
   world.style.transform = `translate(${S.view.x}px,${S.view.y}px) scale(${S.view.k})`;
   $('#zoom-val').textContent = Math.round(S.view.k * 100) + '%';
+  queueTouchZoomPlacement();
 }
 function toWorld(cx, cy){
   return { x:(cx - S.view.x) / S.view.k, y:(cy - S.view.y) / S.view.k };
 }
 function fitView(){
-  if (!S.nodes.length){ S.view = {x:innerWidth/2, y:innerHeight/2, k:1}; applyView(); return; }
+  const { l, t, w:width, h:height } = isPhoneScreen()
+    ? phoneFitArea() : { l:0, t:0, w:innerWidth, h:innerHeight };
+  const nodes = isPhoneScreen() ? S.nodes.filter(n => !n.archived && !n.shelved) : S.nodes;
+  if (!nodes.length){ S.view = {x:l + width/2, y:t + height/2, k:1}; applyView(); return; }
   let minX=1e9,minY=1e9,maxX=-1e9,maxY=-1e9;
-  for (const n of S.nodes){ minX=Math.min(minX,n.x-n.r); maxX=Math.max(maxX,n.x+n.r); minY=Math.min(minY,n.y-n.r-40); maxY=Math.max(maxY,n.y+n.r+40); }
-  for (const e of S.edges) if (!e.to){ const p=dangleEnd(e); minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y); }
-  const pad=90, w=maxX-minX+pad*2, h=maxY-minY+pad*2;
-  const k=Math.min(innerWidth/w, innerHeight/h, 1.15);
-  S.view = { k, x:(innerWidth-w*k)/2 - (minX-pad)*k, y:(innerHeight-h*k)/2 - (minY-pad)*k };
+  for (const n of nodes){ minX=Math.min(minX,n.x-n.r); maxX=Math.max(maxX,n.x+n.r); minY=Math.min(minY,n.y-n.r-40); maxY=Math.max(maxY,n.y+n.r+40); }
+  for (const e of S.edges) if (!e.to && (!isPhoneScreen() || !isEdgeArchived(e))){ const p=dangleEnd(e); minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y); }
+  const pad=isPhoneScreen() ? 36 : 90, w=maxX-minX+pad*2, h=maxY-minY+pad*2;
+  const k=Math.min(width/w, height/h, 1.15);
+  S.view = { k, x:l + (width-w*k)/2 - (minX-pad)*k, y:t + (height-h*k)/2 - (minY-pad)*k };
   applyView();
 }
 function zoomAt(cx, cy, f){
