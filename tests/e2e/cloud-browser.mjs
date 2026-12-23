@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { chromium } from '@playwright/test';
 
 const root = resolve(import.meta.dirname, '../..');
-const shotDir = resolve(root, '..', '程序实训分支', '截图', 'U1');
+const shotDir = process.env.BROWSER_SCREENSHOTS || resolve(root, '..', '程序实训分支', '截图', 'U1');
 await mkdir(shotDir, { recursive: true });
 
 const appHtml = await readFile(resolve(root, 'app.html'));
@@ -550,7 +550,7 @@ try {
         xssItem.title = '<img src=x onerror="window.__xss=1">恶意标题';
         xssItem.document.name = xssItem.title;
         mock.state.putHandler = ({ sendJson }) => {
-          sendJson(500, { error: { code: 'INTERNAL_ERROR', message: '<img src=x onerror="window.__xss=2">错误提示' } });
+          sendJson(400, { error: { code: 'INVALID_DOCUMENT', message: '<img src=x onerror="window.__xss=2">错误提示' } });
         };
         const { ctx, page, errors } = await makePage();
         await page.goto(`${mock.baseUrl}/app.html?cloud=m1`, { waitUntil: 'domcontentloaded' });

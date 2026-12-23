@@ -10,7 +10,7 @@ const root = resolve(import.meta.dirname, '../..');
 const appHtml = await readFile(resolve(root, 'app.html'));
 const swJs = await readFile(resolve(root, 'sw.js'));
 const legacySwJs = execSync('git show master:sw.js', { cwd: root });
-const shotDir = resolve(root, '..', '程序实训分支', '截图', 'U1d');
+const shotDir = process.env.BROWSER_SCREENSHOTS || resolve(root, '..', '程序实训分支', '截图', 'U1d');
 await mkdir(shotDir, { recursive: true });
 
 const browsers = {
@@ -138,7 +138,7 @@ try {
         const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
         await ctx.addInitScript(() => {
           window.__LIVEDOT_FORCE_ONLINE__ = true;
-          localStorage.setItem('dotmap-guide-seen', '1');
+          localStorage.setItem('dotmap-tour-seen:v1', '1');
         });
         const page = await ctx.newPage();
         await page.goto(`${baseUrl}/app.html`, { waitUntil: 'domcontentloaded' });

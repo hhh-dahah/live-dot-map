@@ -157,6 +157,10 @@ try {
         await tap(await hit('#panel-sheet-toggle'));
         await page.locator('#panel.sheet-expanded').waitFor();
         assert.ok(await visibleHit('#panel-more'));
+        for (const button of ['#panel-close','#panel-more']){
+          const svg = await page.locator(`${button} svg`).boundingBox();
+          assert.ok(svg && svg.width === 16 && svg.height === 16, size+' '+button+' glyph');
+        }
         assert.ok(await visibleHit('#sync-label'));
         assert.doesNotMatch(await page.locator('#panel-body').innerText(), /Markdown|\.live-dot-map/);
         await shot('canvas');
@@ -240,8 +244,29 @@ try {
           }
         }
       }
+      if (width === 844){
+        await page.evaluate(() => {
+          select('node', S.nodes[0].id);
+          const bar = document.querySelector('#zoombar').getBoundingClientRect();
+          const node = S.nodes[0];
+          S.view.x = bar.x + bar.width/2 - node.x*S.view.k;
+          S.view.y = bar.y + bar.height/2 - node.y*S.view.k;
+          applyView();
+        });
+        const clear = () => page.waitForFunction(() => {
+          const { id } = S.sel;
+          const n = document.querySelector(`.node[data-id="${CSS.escape(id)}"]`).getBoundingClientRect();
+          const b = document.querySelector('#zoombar').getBoundingClientRect();
+          return b.width >= 44 && (b.right <= n.left || b.left >= n.right || b.bottom <= n.top || b.top >= n.bottom);
+        });
+        await clear();
+        await tap(await hit('#zoom-in'));
+        await clear();
+        await page.setViewportSize({width:390,height:844});
+        await clear();
+      }
       assert.deepEqual(errors, []);
     } finally { await context.close(); }
   }
-  console.log('CDP touch: pan pinch drag rollback long-press rename add pointercancel PASS; phone fit and conflict 390x844/360x640 PASS; layouts 390x844/320x568/844x390 PASS');
+  console.log('CDP touch: pan pinch drag rollback long-press rename add pointercancel PASS; phone fit and conflict 390x844/360x640 PASS; layouts 390x844/320x568/844x390 PASS; detail SVG and selected-node zoom clearance PASS');
 } finally { await browser.close(); }

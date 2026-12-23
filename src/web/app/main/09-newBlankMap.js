@@ -202,6 +202,7 @@ function syncBadge(){
     dot = document.createElement('button'); dot.id = 'sync-dot'; dot.type = 'button';
     dot.setAttribute('aria-label', '查看连接状态');
     dot.addEventListener('click', () => {
+      if (practiceMode) return;
       if (window.LiveDotCloud?.isCloudEntry?.()){ window.LiveDotCloud.onStatusClick?.(); return; }
       if (!window.LiveDotUI?.openStatus?.(dot)) toast(dot.title || '连接状态');
     });
@@ -212,13 +213,16 @@ function syncBadge(){
   if (!label){
     label = document.createElement('button'); label.id = 'sync-label'; label.type = 'button';
     label.addEventListener('click', () => {
+      if (practiceMode) return;
       if (window.LiveDotCloud?.isCloudEntry?.()){ window.LiveDotCloud.onStatusClick?.(); return; }
       if (!window.LiveDotUI?.openStatus?.(label)) toast(dot.title || label.title || '连接状态');
     });
     $('#sync-status').append(label);
   }
   // 云端模式与桥接模式各自接管状态灯，纯文件模式由 IO 状态兜底
-  if (window.LiveDotCloud?.isCloudEntry?.()){
+  if (practiceMode){
+    dot.title = label.title = label.textContent = tourCopy.practice;
+  } else if (window.LiveDotCloud?.isCloudEntry?.()){
     window.LiveDotCloud.syncBadge();
   } else if (!window.LiveDotBridge?.active){
     const isOnline = Boolean(window.LiveDotEnv?.isOnline?.());

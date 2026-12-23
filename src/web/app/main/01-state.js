@@ -4,6 +4,8 @@
    数据 → 渲染:state(S) 是唯一事实源;render() 全量重建世界层。
    ===================================================================== */
 
+const practiceMode = Boolean(window.LiveDotEnv?.isPractice?.());
+
 /* ---------- 图标 ---------- */
 const I = {
   hand:'<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M7.5 15.5c-2 0-3.4-1.2-4.1-3.2l-.9-2.6c-.2-.5.1-1.1.6-1.3.5-.1 1 .1 1.2.6l.5 1.3V5.2a.9.9 0 0 1 1.8 0V4a.9.9 0 0 1 1.8 0v.8a.9.9 0 0 1 1.8 0v5c0 .4.5.5.7.2l.8-1.1c.3-.4.9-.5 1.3-.2.4.3.5.8.3 1.2l-1.6 2.9c-.8 1.6-2.2 2.7-4.2 2.7Z" stroke-linejoin="round"/></svg>',
@@ -167,6 +169,7 @@ function applyView(){
   world.classList.toggle('lod-overview', S.nodes.length >= 500 && S.view.k < .2 && !!document.querySelector('#overview-canvas'));
   world.style.transform = `translate(${S.view.x}px,${S.view.y}px) scale(${S.view.k})`;
   $('#zoom-val').textContent = Math.round(S.view.k * 100) + '%';
+  queueTouchZoomPlacement();
 }
 function toWorld(cx, cy){
   return { x:(cx - S.view.x) / S.view.k, y:(cy - S.view.y) / S.view.k };

@@ -21,7 +21,7 @@ phoneMedia.addEventListener('change', syncTouchStatusFocus);
 function phoneFitArea(){
   const { left, right, bottom:barBottom } = $('#topbar').getBoundingClientRect();
   const top = Math.max(barBottom, $('#cloud-bar')?.getBoundingClientRect().bottom || 0) + 8;
-  const bottom = $('#zoombar').getBoundingClientRect().top - 8;
+  const bottom = $('#zoombar').getBoundingClientRect().top - touchZoomY - 8;
   return { l:left, t:top, w:Math.max(1, right - left), h:Math.max(1, bottom - top) };
 }
 /* 手机打开地图时不沿用文档里(通常是桌面存下的)视野;用户自己动过画布后,同一张图重载保留其视野。 */
@@ -35,6 +35,38 @@ function applyPhoneView(previous, source, doc){
   return true;
 }
 function markViewTouched(){ touchState.viewTouched = true; }
+
+let touchZoomFrame = 0, touchZoomX = 0, touchZoomY = 0;
+function queueTouchZoomPlacement(){
+  if (practiceMode || touchZoomFrame || (!isSheetLayout() && !touchZoomX && !touchZoomY)) return;
+  touchZoomFrame = requestAnimationFrame(() => {
+    touchZoomFrame = 0;
+    const bar = $('#zoombar'), topbar = $('#topbar').getBoundingClientRect();
+    const node = isSheetLayout() && S.sel?.kind === 'node'
+      ? world.querySelector(`.node[data-id="${CSS.escape(S.sel.id)}"]`)?.getBoundingClientRect() : null;
+    let dx = 0, dy = 0;
+    if (node){
+      const r = bar.getBoundingClientRect();
+      const l = r.left - touchZoomX, t = r.top - touchZoomY, w = r.width, h = r.height;
+      const gap = 6;
+      const right = Math.max(l, topbar.right - w);
+      const overlaps = (x,y) => x < node.right + gap && x+w > node.left-gap && y < node.bottom+gap && y+h > node.top-gap;
+      if (overlaps(l,t)){
+        const above = node.top - h - gap;
+        const below = node.bottom + gap;
+        const minTop = topbar.bottom + gap;
+        const position = [[right,t],[l,above],[l,below]]
+          .find(([x,y]) => y >= minTop && y <= t && !overlaps(x,y));
+        if (position) [dx,dy] = [position[0] - l, position[1] - t];
+        else [dx,dy] = [right - l, Math.min(0,minTop - t)];
+      }
+    }
+    if (dx !== touchZoomX || dy !== touchZoomY){
+      touchZoomX = dx; touchZoomY = dy;
+      bar.style.translate = `${dx}px ${dy}px`;
+    }
+  });
+}
 
 function placeTouchMenu(x, y){
   const { left, right, bottom } = $('#topbar').getBoundingClientRect();
@@ -143,6 +175,7 @@ function stopTouchGesture(g){
 }
 function commitTouchGesture(g){
   if (IO.readOnly) return;
+  if (practiceMode && g.type === 'pan' && Math.hypot(S.view.x - g.ox, S.view.y - g.oy) >= TOUCH_SLOP) practicePanFinished();
   if (g.type === 'node' || g.type === 'ann'){
     if ((g.after.x ?? g.after.dx) === g.ox && (g.after.y ?? g.after.dy) === g.oy) return;
     pushHistory();
@@ -177,6 +210,12 @@ function touchTap(g){
 function touchLongPress(g){
   const { kind, obj } = g.hit;
   g.type = 'done';
+  if (practiceMode){
+    if (kind === 'node' && practiceCanHold(obj)){
+      openMenu(touchMenuItems('node', obj).filter(item => item.id === 'add-edge'), g.sx, g.sy);
+    }
+    return;
+  }
   if (kind === 'node'){ select('node', obj.id); nodeMenu(obj, g.sx, g.sy); }
   else if (kind === 'edge'){ select('edge', obj.id); edgeMenu(obj, g.sx, g.sy); }
   else if (kind === 'ann' && obj && !IO.readOnly){
@@ -366,6 +405,7 @@ function initTouch(){
   $('#zoombar').addEventListener('click', ev => { if (ev.target.closest('#zoom-in,#zoom-out,#zoom-val')) markViewTouched(); });
   let viewportWidth = innerWidth;
   addEventListener('resize', () => {
+    queueTouchZoomPlacement();
     if (innerWidth === viewportWidth) return;
     viewportWidth = innerWidth;
     abortTouch();
@@ -382,10 +422,13 @@ function initTouch(){
   });
   new ResizeObserver(() => {
     document.documentElement.style.setProperty('--sheet-height', $('#panel').offsetHeight + 'px');
+    queueTouchZoomPlacement();
   }).observe($('#panel'));
   new ResizeObserver(() => {
     document.documentElement.style.setProperty('--topbar-bottom', $('#topbar').getBoundingClientRect().bottom + 'px');
+    queueTouchZoomPlacement();
   }).observe($('#topbar'));
+  new ResizeObserver(queueTouchZoomPlacement).observe($('#zoombar'));
 
   window.visualViewport?.addEventListener('resize', keepInputAboveKeyboard);
   window.visualViewport?.addEventListener('scroll', keepInputAboveKeyboard);

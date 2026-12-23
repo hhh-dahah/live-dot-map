@@ -18,7 +18,7 @@ const LiveDotCloud = (() => {
   const ENTRY_MAP_ID = typeof CLOUD_ID_PARAM === 'string' ? CLOUD_ID_PARAM.trim() : '';
 
   const state = {
-    entry: ENTRY_MAP_ID.length > 0,
+    entry: !practiceMode && ENTRY_MAP_ID.length > 0,
     active: false,
     userId: '',
     username: '',

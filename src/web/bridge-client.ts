@@ -410,7 +410,7 @@ export class BridgeClient {
     if (!window.LiveDotApp) return;
     const url = new URL(location.href);
     // 云端模式（?cloud=<id>）绝不连接本地桥，也不覆盖云端状态提示。
-    if (url.searchParams.get('cloud')?.trim()) return;
+    if (url.searchParams.get('tour') === '1' || url.searchParams.get('cloud')?.trim()) return;
     const isLoopback = window.LiveDotEnv?.isLoopbackHost
       ? window.LiveDotEnv.isLoopbackHost(url.hostname)
       : ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(url.hostname.toLowerCase());

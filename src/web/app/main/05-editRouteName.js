@@ -81,8 +81,8 @@ function editAnn(a){
 $('#panel-close').onclick = () => select(null);
 /* ---------- 右侧 dock:宽度记忆 / 左缘拖拽 / 收起为细边条 ---------- */
 const dockStore = {
-  get(k, d){ try{ const v = localStorage.getItem(k); return v === null ? d : v; }catch{ return d; } },
-  set(k, v){ try{ localStorage.setItem(k, v); }catch{ /* 隐私模式 */ } }
+  get(k, d){ if (practiceMode) return d; try{ const v = localStorage.getItem(k); return v === null ? d : v; }catch{ return d; } },
+  set(k, v){ if (practiceMode) return; try{ localStorage.setItem(k, v); }catch{ /* 隐私模式 */ } }
 };
 function clampDockWidths(){
   const el = $('#panel');
@@ -268,7 +268,10 @@ $('#more-btn').onclick = ev => {
     ]),
     {sep:true},
      {id:'tidy', icon:I.tidy, label:'整理地图', fn(){ openCurationDialog(); }},
-    {id:'fit', icon:I.fit, label:'适应视图', fn(){ fitView(); }}
+    {id:'fit', icon:I.fit, label:'适应视图', fn(){ fitView(); }},
+    ...($('#proj-menu-btn').offsetWidth ? [] : [{id:'guide', icon:'？', label:'新手引导', fn(){ showGuide(true); }}]),
+    ...(!$('#proj-menu-btn').offsetWidth && !LiveDotEnv.isOnline()
+      ? [{id:'local-help', icon:'？', label:tourCopy.localHelp, fn(){ showLocalHelp(); }}] : []),
   ], Math.min(rect.left, innerWidth - 220), rect.bottom + 6);
 };
 

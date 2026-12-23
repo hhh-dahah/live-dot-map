@@ -203,6 +203,7 @@ addEventListener('pointerup', ev => {
     else if (drag.wasSel) editAnn(drag.a);          // 已选中再点:行内编辑
     else if (S.selAnn !== drag.a.id){ S.selAnn = drag.a.id; render(); } // 首次点击:紫色选中
   }
+  if (practiceMode && drag?.type === 'pan' && Math.hypot(S.view.x - drag.ox, S.view.y - drag.oy) >= 8) practicePanFinished();
   if (drag && drag.type === 'pan' && Math.hypot(ev.clientX - drag.sx, ev.clientY - drag.sy) < 4
       && ev.target === viewport){ S.selAnn = null; select(null); clearMulti(); render(); }
   drag = null; viewport.classList.remove('panning');
@@ -235,6 +236,7 @@ viewport.addEventListener('wheel', ev => {
 }, { passive:false });
 viewport.addEventListener('contextmenu', ev => {
   ev.preventDefault();
+  if (practiceMode) return;
   if (ev.pointerType === 'touch' || ev.sourceCapabilities?.firesTouchEvents) return;
   if (ev.target.closest('.chrome,#panel,#popover,.menu')) return;
   const nodeEl = ev.target.closest('.node'), edgeEl = ev.target.closest('[data-edge]');

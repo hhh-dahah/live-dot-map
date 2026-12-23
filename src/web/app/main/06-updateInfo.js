@@ -94,6 +94,7 @@ function buildProjectMenu(x, y){
     {sep:true},
     {id:'settings', icon:I.gear, label:'设置', fn(){ void openSettingsSpace('archive'); /* id:'archive' */ }},
     {id:'guide', icon:'？', label:'新手引导', fn(){ showGuide(true); }},
+    ...(!window.LiveDotEnv?.isOnline?.() ? [{id:'local-help', label:tourCopy.localHelp, fn:showLocalHelp}] : []),
     ...(updateInfo?.current ? [{head:`版本 ${updateInfo.current}`}] : [])
   ], x, y);
 }

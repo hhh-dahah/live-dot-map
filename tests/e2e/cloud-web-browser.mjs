@@ -8,8 +8,8 @@ import { chromium } from '@playwright/test';
 import { validateMapDocument } from '../../src/shared/index.mjs';
 
 const ROOT = resolve(import.meta.dirname, '../..');
-const CLOUD_DIST = resolve(ROOT, '.edgeone-deploy/cloud');
-const SHOT_DIR = resolve(ROOT, '..', '程序实训分支', '截图', 'U2');
+const CLOUD_DIST = process.env.CLOUD_WEB_DIST || resolve(ROOT, '.edgeone-deploy/cloud');
+const SHOT_DIR = process.env.BROWSER_SCREENSHOTS || resolve(ROOT, '..', '程序实训分支', '截图', 'U2');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -486,6 +486,7 @@ test('cloud-web 浏览器端到端验收与截图', { timeout: 90_000 }, async (
     await regPage.getByRole('button', { name: '注册并登录' }).click();
     await regPage.waitForURL('**/cloud/#/maps');
     await regPage.getByText('还没有云端地图').waitFor();
+    assert.equal(await regPage.getByRole('link', { name:'先跟着做一遍' }).getAttribute('href'), '/app.html?tour=1&next=%2Fcloud%2F%23%2Fmaps');
     await regPage.screenshot({ path: resolve(SHOT_DIR, 'maps-empty-1440x900.png'), fullPage: true });
     await regPage.setViewportSize({ width: 390, height: 844 });
     await regPage.screenshot({ path: resolve(SHOT_DIR, 'maps-empty-390x844.png'), fullPage: true });
@@ -697,6 +698,48 @@ test('cloud-web 浏览器端到端验收与截图', { timeout: 90_000 }, async (
     await swCtx.close();
 
     assert.deepEqual(state.missingCsrfHeaders, [], '所有写请求必须携带 X-LDM-Request: 1');
+    // Practice hands off to the existing create flow only after the user confirms.
+    const tourContext = await browser.newContext({ serviceWorkers:'block' });
+    const practiceHtml = await readFile(resolve(ROOT, 'app.html'), 'utf8');
+    await tourContext.route('**/app.html?tour=*', route => route.fulfill({
+      contentType:'text/html; charset=utf-8', body:practiceHtml,
+    }));
+    await tourContext.addInitScript(() => { window.__LIVEDOT_FORCE_ONLINE__ = true; });
+    const tourPage = await tourContext.newPage();
+    tourPage.on('pageerror', (e) => pageErrors.push(e.message));
+    const count = state.createdPayloads.length;
+    state.authenticated = true;
+    state.maps = [];
+    await tourPage.goto(`${baseUrl}/cloud/#/maps?new=1`);
+    await tourPage.waitForURL('**/cloud/#/maps');
+    assert.equal(state.createdPayloads.length, count);
+    await tourPage.getByRole('link', {name:'先跟着做一遍'}).click();
+    const skip = tourPage.getByRole('button', {name:'跳过',exact:true});
+    for (let step = 1; step <= 5; step++){
+      await tourPage.locator(`#practice-tour[data-step="${step}"]`).waitFor();
+      await skip.click();
+    }
+    await tourPage.getByRole('link', {name:'新建地图',exact:true}).click();
+    await tourPage.waitForURL('**/app.html?cloud=*');
+    assert.equal(state.createdPayloads.length, count + 1);
+    await tourPage.goBack();
+    await tourPage.getByRole('heading', {name:'我的地图'}).waitFor();
+    assert.equal(state.createdPayloads.length, count + 1);
+    state.authenticated = false;
+    await tourPage.goto(`${baseUrl}/app.html?tour=1`);
+    for (let step = 1; step <= 5; step++){
+      await tourPage.locator(`#practice-tour[data-step="${step}"]`).waitFor();
+      await skip.click();
+    }
+    await tourPage.getByRole('link', {name:'登录并新建',exact:true}).click();
+    await tourPage.getByText('登录后会新建一张地图。').waitFor();
+    assert.equal(state.createdPayloads.length, count + 1);
+    await tourPage.fill('#login-username', 'lin_xiaoyu');
+    await tourPage.fill('#login-password', 'secret1234');
+    await tourPage.getByRole('button', {name:'登录',exact:true}).click();
+    await tourPage.waitForURL('**/app.html?cloud=*');
+    assert.equal(state.createdPayloads.length, count + 2);
+    await tourContext.close();
     assert.deepEqual(pageErrors, [], '页面不得出现未捕获 JS 错误');
   } finally {
     await browser?.close();

@@ -153,6 +153,10 @@ function importMapAny(){
 }
 /* ---- 拖拽导入:把 map.json / 记忆包 .zip 拖进画布即加载(对齐 ComfyUI 拖 workflow 的体验) ---- */
 function setupDrop(){
+  if (practiceMode){
+    for (const event of ['dragover','drop']) window.addEventListener(event, e => e.preventDefault());
+    return;
+  }
   const vp = $('#viewport');
   let depth = 0;  // dragenter/dragleave 在子元素间会成对触发,用计数防高亮闪烁
   vp.addEventListener('dragenter', e => { e.preventDefault(); depth++; vp.classList.add('drop-hint'); });

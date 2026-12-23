@@ -26,5 +26,6 @@ if (typeof globalThis.window !== 'undefined') {
   globalThis.window.LiveDotEnv = {
     isLoopbackHost,
     isOnline: isOnlineEnv,
+    isPractice: () => new URLSearchParams(globalThis.location.search).get('tour') === '1',
   };
 }

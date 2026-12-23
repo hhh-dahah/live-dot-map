@@ -24,27 +24,6 @@ function overlayCard(html, width){
   return ov;
 }
 const GUIDE_BTN = 'display:block;width:100%;padding:11px 14px;margin-top:10px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--fg);font:inherit;font-size:14px;text-align:left;cursor:pointer';
-function showGuide(manual){
-  const ov = overlayCard(`
-    <div style="font-size:20px;font-weight:700;letter-spacing:.5px">活点地图</div>
-    <div style="color:var(--muted);font-size:13px;margin-top:6px;line-height:1.7">
-      一张人和 Agent 共享的探索地图：节点写目标与结果，方案线记每次尝试，<br>
-      Agent 每次会话先读地图汇报全局，你只做判断。
-    </div>
-    ${hasFS ? `<button data-g="open" style="${GUIDE_BTN};border-color:var(--accent);font-weight:600">📁 选择项目<span style="display:block;font-size:12px;color:var(--muted);font-weight:400;margin-top:3px">改动自动存进项目，Agent 与你读写同一张地图</span></button>` : ''}
-    <button data-g="demo" style="${GUIDE_BTN}">🗺️ 先看看演示地图<span style="display:block;font-size:12px;color:var(--muted);margin-top:3px">内置示例，随便点随便改，不碰你的文件</span></button>
-    <button data-g="cloud" style="${GUIDE_BTN}">☁️ 登录 / 云端地图<span style="display:block;font-size:12px;color:var(--muted);margin-top:3px">登录后把地图保存在服务器，换设备也能继续编辑</span></button>
-    <button data-g="tut" style="${GUIDE_BTN}">🎓 三分钟上手<span style="display:block;font-size:12px;color:var(--muted);margin-top:3px">画布操作、状态规则、Agent 接入各一句话</span></button>
-    <div style="color:var(--muted);font-size:12px;margin-top:16px;line-height:1.6">本地模式下文件都在你自己的文件夹里，不上传；云端地图会保存在服务器。</div>
-  `, 480);
-  const seen = () => { try{ localStorage.setItem('dotmap-guide-seen','1'); }catch{} };
-  ov.querySelector('[data-g="demo"]').onclick = () => { seen(); ov.remove(); };
-  ov.querySelector('[data-g="cloud"]').onclick = () => { seen(); ov.remove(); location.assign('/cloud/#/maps'); };
-  ov.querySelector('[data-g="tut"]').onclick = () => { seen(); ov.remove(); showTutorial(); };
-  const b = ov.querySelector('[data-g="open"]');
-  if (b) b.onclick = () => { seen(); ov.remove(); openProjectFolder(); };
-  if (manual) seen();
-}
 async function showFirstMapGuide(){
   let ov = $('#first-map-guide'); if (!ov) return;
   window.LiveDotUI?.closeStatus?.();
@@ -121,6 +100,10 @@ async function showFirstMapGuide(){
   cloudLink.append(cloudStrong, cloudSpan);
   cloudLink.addEventListener('click', () => { seen(); });
   cloudWrap.appendChild(cloudLink);
+  const help = document.createElement('button');
+  help.type = 'button'; help.className = 'choice'; help.textContent = tourCopy.localHelp;
+  help.onclick = showLocalHelp;
+  cloudWrap.appendChild(help);
 }
 async function loadDemoMap(){
   if (typeof hasExistingCanvasContent === 'function' && hasExistingCanvasContent() && typeof confirmDialog === 'function'){
@@ -138,16 +121,17 @@ async function loadDemoMap(){
   S = seed(); undoStack = []; redoStack = [];
   applyName(); render(); fitView(); syncBadge(); toast('已加载简单示例（不会读取项目文件）');
 }
-function showTutorial(){
+function showLocalHelp(){
   const ov = overlayCard(`
-    <div style="font-size:16px;font-weight:700">三分钟上手</div>
+    <div style="font-size:16px;font-weight:700">${tourCopy.localHelp}</div>
     <ol style="margin:14px 0 0;padding-left:20px;font-size:13px;line-height:1.9;color:var(--fg)">
-      <li><b>画布</b>：滚轮缩放，空格或中键拖拽平移。快捷键 V 选择、N 建节点、L 拉方案线、M 加便签。</li>
+      <li><b>画布</b>：滚轮平移，Ctrl / ⌘ 加滚轮缩放，空格或中键拖拽平移。快捷键 V 选择、N 建节点、L 拉方案线、M 加便签。</li>
       <li><b>节点与方案</b>：节点只写目标/问题/结果；每一次尝试是一条方案线——绿=成功，红=失败，灰=待验证。成功了顺手打个分（0–100），以后一眼看出哪条最值。</li>
       <li><b>文件夹即存档</b>：选择项目后，改动自动存进项目，详情写在 Markdown 里。不用的方案可以归档——只是淡出，不删数据。</li>
       <li><b>Agent 接入</b>：把 <span class="mono">agent-kit/AGENTS.snippet.md</span> 的内容追加到项目 AGENTS.md，Agent 每次会话开始就会先读地图、主动汇报「等你判断的清单」。</li>
       <li><b>安全边界</b>：Agent 只能读写当前项目文件夹；删除节点与方案线前会先问你。</li>
     </ol>
+    <p style="margin-top:12px;color:var(--muted)">本地模式下文件都在你自己的文件夹里，不上传；云端地图会保存在服务器。</p>
     <button data-g="done" style="${GUIDE_BTN};text-align:center;font-weight:600;border-color:var(--accent)">开始用</button>
   `, 520);
   ov.querySelector('[data-g="done"]').onclick = () => ov.remove();
@@ -157,7 +141,7 @@ function showTutorial(){
 // PWA:注册 service worker(file:// 双击打开时自动跳过)
 // 本地桥 loopback 页面不注册：SW 会拦截 /api/v1/*（Firefox 的 EventSource 尤其受影响），
 // 且本地协作页面的应用壳应始终来自当前桥版本，不需要离线缓存。
-if ('serviceWorker' in navigator && window.LiveDotEnv?.isOnline?.()){
+if (!practiceMode && 'serviceWorker' in navigator && window.LiveDotEnv?.isOnline?.()){
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 const q = new URLSearchParams(location.search);
@@ -168,7 +152,7 @@ if (q.get('blank') === '1' || q.get('empty') === '1'){
 if (q.get('demo') === '1'){
   S = seed();
 }
-if (q.get('stress')){
+if (!practiceMode && q.get('stress')){
   // 性能压测:?stress=N 生成 N 节点 + 2N 方案线(只在内存,不写文件)
   const N = Math.max(10, +q.get('stress') || 200);
   S.nodes = []; S.edges = []; S.anns = [];
@@ -189,15 +173,19 @@ if (q.get('stress')){
   }
   S.nextNum = N+1; S.nextEdge = N*2+1;
 }
-render();
-fitView();
-if (window.LiveDotCloud?.isCloudEntry?.()){
+if (practiceMode){
+  startPracticeTour();
+} else if (window.LiveDotCloud?.isCloudEntry?.()){
+  render();
+  fitView();
   const projNameEl = $('#proj-name');
   if (projNameEl) projNameEl.textContent = '正在打开…';
   document.title = '活点地图 — 正在打开…';
   // 云端模式：只走云端读取与自动保存，不连本地桥、不轮询本地文件、不弹首次引导
   void window.LiveDotCloud.boot();
 } else {
+  render();
+  fitView();
   applyName();
   if (q.get('from') === 'agent'){
     agentWork('正在建立地图…', () => { render(); }, 1400);
@@ -208,10 +196,14 @@ if (window.LiveDotCloud?.isCloudEntry?.()){
       document.querySelector('#first-map-guide')?.classList.remove('on');
       return;
     }
-    // 没有地图时只显示三个明确入口；选择过任意入口后不再打扰（dotmap-guide-seen 去重）。
+    if (IO.mapFile || q.get('blank') || q.get('empty') || q.get('demo') || q.get('stress') || q.get('from') === 'agent' || S.nodes.length) return;
+    if (window.LiveDotEnv?.isOnline?.()){
+      if (!hasSeenTour()) showGuide(false);
+      return;
+    }
     let guideSeen = false;
     try { guideSeen = localStorage.getItem('dotmap-guide-seen') === '1'; } catch { /* 隐私模式 */ }
-    if (!guideSeen && !window.LiveDotBridge?.active && !IO.mapFile && !q.get('blank') && !q.get('empty') && !q.get('demo') && !q.get('stress') && q.get('from') !== 'agent' && S.nodes.length === 0){
+    if (!guideSeen && !window.LiveDotBridge?.active){
       void showFirstMapGuide();
     }
   }
@@ -233,10 +225,10 @@ const LiveDotUI = (() => {
   let statusPop = null;
   let popCleanup = null;
   let standaloneSeen = false;
-  try { standaloneSeen = localStorage.getItem('dotmap-standalone-seen') === '1'; } catch { /* 隐私模式 */ }
+  if (!practiceMode) try { standaloneSeen = localStorage.getItem('dotmap-standalone-seen') === '1'; } catch { /* 隐私模式 */ }
 
   function isFirstGuideVisible(){
-    return Boolean(document.querySelector('#first-map-guide.on'));
+    return Boolean(document.querySelector('#first-map-guide.on,#tour-welcome[open]'));
   }
 
   function closePopoverStatus(){

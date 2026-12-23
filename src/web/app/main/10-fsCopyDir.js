@@ -121,7 +121,7 @@ async function writeMapNow(){
 }
 /* 任何编辑后防抖落盘(pushHistory 调用) */
 function scheduleSave(){
-  if (IO.silent) return;
+  if (practiceMode || IO.silent) return;
   if (IO.readOnly){ warnReadOnly(); queueReadOnlyRestore(); return; }
   if (window.LiveDotCloud?.active){
     window.LiveDotCloud.scheduleSave();

@@ -596,4 +596,4 @@ export function installWebRuntime(options = {}) {
 }
 
 // 构建产物在普通浏览器中直接执行；测试/嵌入场景可以显式传 options。
-if (typeof globalThis.document !== 'undefined') installWebRuntime();
+if (typeof globalThis.document !== 'undefined' && !globalThis.LiveDotEnv?.isPractice?.()) installWebRuntime();

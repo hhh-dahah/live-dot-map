@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import TopBar from '../components/TopBar.vue';
 import LdmLoader from '../components/LdmLoader.vue';
 import BaseDialog from '../components/BaseDialog.vue';
@@ -21,6 +21,7 @@ import { createDraftStore, readUnuploadedLocalDraft } from '../../../web/sync.mj
 const MAX_MAPS = 50;
 
 const router = useRouter();
+const route = useRoute();
 
 const user = ref(null);
 const maps = ref([]);
@@ -111,7 +112,9 @@ function sortMapsByUpdatedDesc(list) {
 }
 
 function handleUnauthorized() {
-  router.replace({ path: '/login' });
+  router.replace(route.query.new === '1'
+    ? { path: '/login', query: { next: '/cloud/#/maps?new=1' } }
+    : { path: '/login' });
 }
 
 async function loadPage() {
@@ -126,6 +129,18 @@ async function loadPage() {
     refreshCloudDraftFlags();
     refreshLocalUnuploadedDraft();
     status.value = 'ready';
+    if (route.query.new === '1') {
+      let requestedAt = 0;
+      try {
+        requestedAt = Number(sessionStorage.getItem('dotmap-tour-create'));
+        sessionStorage.removeItem('dotmap-tour-create');
+      } catch { /* 默认显示地图列表，由用户手动新建 */ }
+      const query = { ...route.query };
+      delete query.new;
+      await router.replace({ path: route.path, query });
+      const age = Date.now() - requestedAt;
+      if (age >= 0 && age < 30 * 60 * 1000) await onCreateMap();
+    }
   } catch (err) {
     if (err?.status === 401) {
       handleUnauthorized();
@@ -487,6 +502,7 @@ onBeforeUnmount(() => {
       <p>新建一张空白地图，或导入电脑上的 <span class="mono">map.json</span>，<br>手机和电脑就能接着编辑。</p>
 
       <div class="state-actions">
+        <a class="btn" href="/app.html?tour=1&amp;next=%2Fcloud%2F%23%2Fmaps">先跟着做一遍</a>
         <button class="btn btn-primary" type="button" :disabled="creating" @click="onCreateMap">
           <span v-if="creating" class="spin" aria-hidden="true" />
           <svg v-else viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">

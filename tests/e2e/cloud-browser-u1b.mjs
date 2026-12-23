@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { chromium } from '@playwright/test';
 
 const root = resolve(import.meta.dirname, '../..');
-const shotDir = resolve(root, '..', '程序实训分支', '截图', 'U1b');
+const shotDir = process.env.BROWSER_SCREENSHOTS || resolve(root, '..', '程序实训分支', '截图', 'U1b');
 const shouldSaveShots = process.env.U1B_SHOTS === '1';
 if (shouldSaveShots) {
   await mkdir(shotDir, { recursive: true });

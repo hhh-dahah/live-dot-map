@@ -7,7 +7,7 @@ import { chromium } from '@playwright/test';
 
 const root = resolve(import.meta.dirname, '../..');
 const appHtml = await readFile(resolve(root, 'app.html'));
-const shotDir = resolve(root, '..', '程序实训分支', '截图', 'U1e');
+const shotDir = process.env.BROWSER_SCREENSHOTS || resolve(root, '..', '程序实训分支', '截图', 'U1e');
 await mkdir(shotDir, { recursive: true });
 
 const browsers = {
@@ -133,11 +133,10 @@ try {
         await page.goto(`${baseUrl}/app.html`, { waitUntil: 'domcontentloaded' });
         await page.waitForFunction(() => Boolean(window.LiveDotLocalDraft));
         // 初始无草稿，引导可出现；关掉引导后编辑
-        await page.waitForSelector('#first-map-guide.on');
-        await page.evaluate(() => {
-          document.querySelector('#first-map-guide')?.classList.remove('on');
-          // 刻意不写 dotmap-guide-seen，验证恢复草稿后即使没有 seen 也不弹引导！
-        });
+        await page.waitForSelector('#tour-welcome[open]');
+        await page.getByRole('button', { name:'直接开始' }).click();
+        await page.locator('#tour-welcome').waitFor({ state:'detached' });
+        await page.evaluate(() => localStorage.removeItem('dotmap-tour-seen:v1'));
         await seedRichDraftOnPage(page, '我的探索草稿');
 
         const savedInfo = await page.evaluate(() => {
@@ -182,7 +181,7 @@ try {
           edges: S.edges.map((e) => ({ name: e.name, to: e.to, status: e.status })),
           routes: S.routes.map((r) => r.name),
           anns: S.anns.map((a) => a.text),
-          guideOn: document.querySelector('#first-map-guide')?.classList.contains('on'),
+          guideOn: Boolean(document.querySelector('#tour-welcome[open],#first-map-guide.on')),
           hasDialog: Boolean(document.querySelector('.ld-dialog-ov')),
           hasPopover: Boolean(document.querySelector('#status-popover')),
           syncLabel: document.querySelector('#sync-label')?.textContent,
@@ -238,7 +237,7 @@ try {
           name: S.name,
           nodeCount: S.nodes.length,
           syncLabel: document.querySelector('#sync-label')?.textContent,
-          guideOn: document.querySelector('#first-map-guide')?.classList.contains('on'),
+          guideOn: Boolean(document.querySelector('#tour-welcome[open],#first-map-guide.on')),
         }));
         assert.equal(afterReopen.name, '继续编辑后的草稿');
         assert.equal(afterReopen.nodeCount, 3);
@@ -318,7 +317,7 @@ try {
         const hasSavedDemo = await page.evaluate(() => localStorage.getItem('live-dot-map:map'));
         assert.equal(hasSavedDemo, null, `${name}: 只打开示例不应写入本地草稿`);
         await page.goto(`${baseUrl}/app.html`, { waitUntil: 'domcontentloaded' });
-        await page.waitForSelector('#first-map-guide.on');
+        await page.waitForSelector('#tour-welcome[open]');
         assert.equal(await page.evaluate(() => S.nodes.length), 0);
         await ctx.close();
       }
@@ -381,7 +380,7 @@ try {
         const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
         await ctx.addInitScript(() => {
           window.__LIVEDOT_FORCE_ONLINE__ = true;
-          localStorage.setItem('dotmap-guide-seen', '1');
+          localStorage.setItem('dotmap-tour-seen:v1', '1');
           localStorage.setItem('live-dot-map:map', '{corrupt-raw-keep-me');
         });
         const page = await ctx.newPage();
@@ -407,7 +406,7 @@ try {
         const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
         await ctx.addInitScript((raw) => {
           window.__LIVEDOT_FORCE_ONLINE__ = true;
-          localStorage.setItem('dotmap-guide-seen', '1');
+          localStorage.setItem('dotmap-tour-seen:v1', '1');
           localStorage.setItem('live-dot-map:map', raw);
         }, invalidRaw);
         const page = await ctx.newPage();
@@ -441,8 +440,8 @@ try {
         }));
         assert.equal(blocked.label, '未保存');
         assert.equal(blocked.dotBg, 'var(--danger)');
-        if (await page.locator('#first-map-guide.on').count()) {
-          await page.getByRole('button', { name: /空白开始/ }).click();
+        if (await page.locator('#tour-welcome[open]').count()) {
+          await page.getByRole('button', { name:'直接开始' }).click();
         }
         await page.locator('#sync-label').click();
         await page.waitForSelector('#status-popover');
@@ -456,7 +455,7 @@ try {
         const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
         await ctx.addInitScript(() => {
           window.__LIVEDOT_FORCE_ONLINE__ = true;
-          localStorage.setItem('dotmap-guide-seen', '1');
+          localStorage.setItem('dotmap-tour-seen:v1', '1');
         });
         const page = await ctx.newPage();
         await page.goto(`${baseUrl}/app.html`, { waitUntil: 'domcontentloaded' });
@@ -484,7 +483,7 @@ try {
         const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
         await ctx.addInitScript(() => {
           window.__LIVEDOT_FORCE_ONLINE__ = true;
-          localStorage.setItem('dotmap-guide-seen', '1');
+          localStorage.setItem('dotmap-tour-seen:v1', '1');
         });
         const tabA = await ctx.newPage();
         const tabB = await ctx.newPage();

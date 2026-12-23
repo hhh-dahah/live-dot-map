@@ -109,7 +109,7 @@ async function onSubmit() {
           <circle cx="10" cy="10" r="7.5" />
           <path d="M10 9v4.5M10 6.5h.01" stroke-linecap="round" />
         </svg>
-        <span>登录后会继续打开刚才那张地图。</span>
+        <span>{{ safeNextPath(rawNext) === '/cloud/#/maps?new=1' ? '登录后会新建一张地图。' : '登录后会继续打开刚才那张地图。' }}</span>
       </div>
 
       <div v-if="formError" class="notice notice-danger auth-notice" role="alert">

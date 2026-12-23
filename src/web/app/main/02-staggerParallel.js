@@ -106,6 +106,7 @@ function tryFastPositionRender(structure){
 }
 function render(){ renderNow(); }
 function renderNow(){
+  queueTouchZoomPlacement();
   document.body.classList.toggle('show-ntime', S.showNodeTime === true);
   document.body.classList.toggle('show-nums-badge', S.showNums === true);
   rebuildObjectIndexes();
