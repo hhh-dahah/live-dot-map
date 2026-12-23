@@ -155,7 +155,7 @@ try {
         assert.equal(savedInfo.nodeCount, 2);
         assert.equal(savedInfo.edgeCount, 2);
         assert.equal(savedInfo.annCount, 1);
-        assert.equal(savedInfo.syncLabel, '未登录');
+        assert.equal(savedInfo.syncLabel, '本地草稿');
 
         if (name === 'chrome') {
           await page.waitForTimeout(150);
@@ -199,7 +199,7 @@ try {
         assert.equal(afterReload.guideOn, false, `${name}: 恢复后不应弹首次引导`);
         assert.equal(afterReload.hasDialog, false, `${name}: 恢复后不应弹弹窗`);
         assert.equal(afterReload.hasPopover, false, `${name}: 恢复后不应弹状态面板`);
-        assert.equal(afterReload.syncLabel, '未登录');
+        assert.equal(afterReload.syncLabel, '本地草稿');
         assert.equal(afterReload.dotBg, 'var(--pending)');
 
         if (name === 'chrome') {
@@ -241,7 +241,7 @@ try {
         }));
         assert.equal(afterReopen.name, '继续编辑后的草稿');
         assert.equal(afterReopen.nodeCount, 3);
-        assert.equal(afterReopen.syncLabel, '未登录');
+        assert.equal(afterReopen.syncLabel, '本地草稿');
         assert.equal(afterReopen.guideOn, false);
         if (name === 'chrome') {
           await page2.screenshot({ path: resolve(shotDir, 'after-refresh-390x844.png') });
@@ -459,7 +459,7 @@ try {
         });
         const page = await ctx.newPage();
         await page.goto(`${baseUrl}/app.html`, { waitUntil: 'domcontentloaded' });
-        await page.waitForFunction(() => document.querySelector('#sync-label')?.textContent === '未登录');
+        await page.waitForFunction(() => document.querySelector('#sync-label')?.textContent === '本地草稿');
         await page.evaluate(() => {
           const origSet = Storage.prototype.setItem;
           Storage.prototype.setItem = function (k, v) {

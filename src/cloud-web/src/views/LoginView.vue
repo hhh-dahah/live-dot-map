@@ -6,6 +6,7 @@ import PasswordInput from '../components/PasswordInput.vue';
 import { authApi } from '../api/client.js';
 import { DEFAULT_NEXT_PATH, isSafeCustomNext, safeNextPath } from '../utils/safeNext.js';
 import { validatePassword, validateUsername } from '../utils/validation.js';
+import { useCanvasAuth } from '../utils/canvasAuth.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -26,11 +27,8 @@ const rawNext = computed(() => {
 });
 
 const hasCustomNext = computed(() => isSafeCustomNext(rawNext.value));
-const registerLink = computed(() => (
-  hasCustomNext.value
-    ? { path: '/register', query: { next: safeNextPath(rawNext.value) } }
-    : { path: '/register' }
-));
+const { flow, authLink, backToCanvas, complete } = useCanvasAuth(route, rawNext, submitting);
+const registerLink = computed(() => authLink('/register'));
 
 function checkUsername() {
   usernameError.value = validateUsername(username.value, { requiredMessage: '请输入用户名' });
@@ -81,8 +79,9 @@ async function onSubmit() {
   submitting.value = true;
   formError.value = '';
   try {
-    await authApi.login(username.value.trim(), password.value);
-    const target = safeNextPath(rawNext.value);
+    const token = flow.value?.token;
+    const user = await authApi.login(username.value.trim(), password.value);
+    const target = (token && await complete(user, token)) || safeNextPath(rawNext.value);
     navigateAfterLogin(target);
   } catch (err) {
     formError.value = err?.message || '登录失败，请稍后重试。';
@@ -94,7 +93,7 @@ async function onSubmit() {
 
 <template>
   <TopBar>
-    <RouterLink class="btn btn-ghost btn-sm" :to="registerLink">注册账号</RouterLink>
+    <RouterLink class="btn btn-ghost btn-sm" :to="registerLink" :replace="Boolean(flow)">注册账号</RouterLink>
   </TopBar>
 
   <main class="auth-main">
@@ -168,8 +167,9 @@ async function onSubmit() {
       </form>
 
       <p class="auth-switch">
-        还没有账号？<RouterLink :to="registerLink">去注册</RouterLink>
+        还没有账号？<RouterLink :to="registerLink" :replace="Boolean(flow)">去注册</RouterLink>
       </p>
+      <button v-if="flow" class="btn btn-ghost btn-block" type="button" :disabled="submitting" @click="backToCanvas">返回画布</button>
     </section>
   </main>
 </template>

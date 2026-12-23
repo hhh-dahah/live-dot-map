@@ -1,0 +1,21 @@
+#canvas-account {
+  display:inline-flex;align-items:center;justify-content:center;min-height:44px;
+  flex:none;margin-left:auto;padding:0 12px;border-radius:8px;
+  background:var(--accent);color:#fff;font-size:13px;font-weight:600;
+  text-decoration:none;white-space:nowrap;pointer-events:auto
+}
+#canvas-account:hover{filter:brightness(1.06)}
+#canvas-account:focus-visible{outline:3px solid var(--focus,var(--accent));outline-offset:2px}
+#canvas-login-hint{
+  top:calc(var(--topbar-bottom,60px) + 6px);right:var(--safe-right,12px);
+  display:flex;align-items:center;gap:12px;width:max-content;max-width:calc(100vw - 24px)
+}
+#status-popover .sp-actions{flex-wrap:wrap}
+@media (max-width:820px), (pointer:coarse) and (max-width:940px), (pointer:coarse) and (max-height:500px) {
+  #topbar:has(>#canvas-account){flex-wrap:wrap}
+  #topbar:has(>#canvas-account)>#project-pill{flex:0 1 auto;max-width:calc(100% - 124px)}
+  #topbar:has(>#canvas-account)>#toolbar{position:relative;left:auto;transform:none;order:1;margin-right:100%}
+}
+@media (pointer:coarse){
+  #canvas-login-hint .sp-btn,#status-popover .sp-btn{min-height:44px}
+}

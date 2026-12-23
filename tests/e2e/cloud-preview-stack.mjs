@@ -9,7 +9,10 @@ import { parseEnvFile } from '../../scripts/cloud-dev.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const jarFile = join(root, 'server/target/livedotmap-server.jar');
-const healthUrl = 'http://127.0.0.1:8788/api/health';
+const l3 = process.env.I1_TARGET === 'l3';
+const backendPort = l3 ? 8090 : 8080;
+export const proxyPort = l3 ? 8798 : 8788;
+const healthUrl = `http://127.0.0.1:${proxyPort}/api/health`;
 
 async function requireFreePort(port) {
   const listener = createServer();
@@ -25,15 +28,18 @@ export async function launchStack() {
   const { I1_ENV_FILE, JAVA_HOME } = process.env;
   assert.ok(I1_ENV_FILE && JAVA_HOME, 'Set I1_ENV_FILE and JAVA_HOME before running');
   const config = parseEnvFile(await readFile(I1_ENV_FILE, 'utf8'));
-  assert.ok(/^jdbc:mysql:\/\/127\.0\.0\.1:3307\/livedotmap(?:_preview_[a-f0-9]{12})?(?:\?.*)?$/.test(config.SPRING_DATASOURCE_URL),
-    'Expected a local preview database, never livedotmap_test');
+  const expectedDb = l3 ? 'livedotmap_l3' : 'livedotmap';
+  const allowedDb = new RegExp('^jdbc:mysql://127\\.0\\.0\\.1:3307/(?:' + expectedDb
+    + '|livedotmap_preview_[a-f0-9]{12})(?:\\?.*)?$');
+  assert.ok(allowedDb.test(config.SPRING_DATASOURCE_URL),
+    'Expected the selected local fixture database or an isolated preview database');
   assert.ok(config.LDM_PROXY_SECRET, 'Proxy configuration is required');
   const java = join(JAVA_HOME, 'bin/java.exe');
   const jarTool = join(JAVA_HOME, 'bin/jar.exe');
-  const env = { ...process.env, ...config, PORT: '8080', SERVER_ADDRESS: '127.0.0.1',
+  const env = { ...process.env, ...config, PORT: String(backendPort), SERVER_ADDRESS: '127.0.0.1',
     LDM_COOKIE_SECURE: 'false' };
   const proxyEnv = { ...process.env, LDM_PROXY_SECRET: config.LDM_PROXY_SECRET,
-    LDM_BACKEND_URL: 'http://127.0.0.1:8080' };
+    LDM_BACKEND_URL: `http://127.0.0.1:${backendPort}` };
   const accounts = [];
   let backend;
   let proxy;
@@ -58,11 +64,11 @@ export async function launchStack() {
       if (res?.ok && (await res.json()).status === 'ok') return;
       await delay(200);
     }
-    throw new Error('Local stack did not become healthy on 8080 and 8788');
+    throw new Error(`Local stack did not become healthy on ${backendPort} and ${proxyPort}`);
   }
   const stopBackend = () => stop(backend);
   async function startBackend() {
-    await requireFreePort(8080);
+    await requireFreePort(backendPort);
     backend = start(java, ['-Xms128m', '-Xmx512m', '-XX:TieredStopAtLevel=1', '-jar', jarFile], env);
     await waitHealthy();
   }
@@ -70,8 +76,8 @@ export async function launchStack() {
     execFileSync(java, ['-cp', join(scratch, connector),
       join(import.meta.dirname, 'CloudPreviewFixture.java'), action, ...users], { ...options, env });
   }
-  await requireFreePort(8788);
-  await requireFreePort(8080);
+  await requireFreePort(proxyPort);
+  await requireFreePort(backendPort);
   const connector = execFileSync(jarTool, ['tf', jarFile], { ...options, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' })
     .split(/\r?\n/).find(line => /^BOOT-INF\/lib\/mysql-connector-j-[\w.-]+\.jar$/.test(line));
   assert.ok(connector, 'Build the backend jar first');
@@ -89,7 +95,7 @@ export async function launchStack() {
   }
   try {
     execFileSync(jarTool, ['xf', jarFile, connector], { ...options, cwd: scratch });
-    proxy = start('cmd.exe', ['/d', '/c', 'npm run cloud:dev -- --host 127.0.0.1 --port 8788'], proxyEnv);
+    proxy = start('cmd.exe', ['/d', '/c', `npm run cloud:dev -- --host 127.0.0.1 --port ${proxyPort}`], proxyEnv);
     await startBackend();
     return { accounts, startBackend, stopBackend, expire: user => db('expire', user), close };
   } catch (error) {

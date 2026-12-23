@@ -222,7 +222,7 @@ function acceptMapDocument(document, source='import'){
   if (prepared.readOnly) queueMicrotask(() => window.LiveDotApp?.setStatus('readonly', `这个文件版本太新，只能看不能改`));
   else if (source !== 'bridge' && source !== 'cloud'){
     const offlineMsg = window.LiveDotEnv?.isOnline?.()
-      ? '尚未登录，登录后可以保存这张地图'
+      ? '还没有保存到云端'
       : '改动暂时只存在浏览器里 · 双击桌面上的「活点地图」图标打开，Agent 才能看到';
     queueMicrotask(() => window.LiveDotApp?.setStatus('fallback', offlineMsg));
   }
@@ -294,7 +294,7 @@ function syncBadge(){
         label.setAttribute('aria-label', '状态：未保存');
       } else {
         dot.style.background = 'var(--pending)';
-        const localText = isOnline ? '未登录' : '仅存本机';
+        const localText = isOnline ? '本地草稿' : '仅存本机';
         const localTitle = (isOnline ? '还没有保存到云端' : '未选择项目，仅存本机') + agentActivityLine();
         dot.title = localTitle;
         label.title = localTitle;

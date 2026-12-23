@@ -1509,6 +1509,7 @@ const LiveDotCloud = (() => {
       stopSlowHint();
       return;
     }
+    window.LiveDotCanvasAccount?.signedIn();
 
     // 2. 读取云端地图
     setCloudStatus('loading', slowHintShown ? '正在连接服务器，请稍候…' : '正在连接服务器，读取云端地图…');

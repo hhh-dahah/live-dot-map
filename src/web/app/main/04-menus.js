@@ -211,6 +211,7 @@ function addNodeAt(x, y){
     name, type:'目标', kind:'goal', route:null, x, y, r:34, // 新建节点默认不属于任何路线(显示"无")
     md: mdPath('nodes', nodeId), createdBy:'human' };
   S.nodes.push(n); select('node', n.id); render();
+  window.LiveDotCanvasAccount?.nodeAdded();
 }
 
 /* ---------- 标注 ---------- */

@@ -17,6 +17,7 @@ import {
   removeCloudDraft,
 } from '../../../web/cloud-draft.mjs';
 import { createDraftStore, readUnuploadedLocalDraft } from '../../../web/sync.mjs';
+import { takeCanvasAuthError } from '../../../web/canvas-auth.mjs';
 
 const MAX_MAPS = 50;
 
@@ -124,6 +125,7 @@ async function loadPage() {
   try {
     const me = await authApi.me();
     user.value = me;
+    actionError.value = takeCanvasAuthError(me?.id);
     const data = await mapsApi.list();
     maps.value = sortMapsByUpdatedDesc(Array.isArray(data?.maps) ? data.maps : []);
     refreshCloudDraftFlags();

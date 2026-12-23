@@ -192,6 +192,9 @@ if (practiceMode){
   }
   function runLocalDraftRestoreAndGuide(){
     const restoreRes = window.LiveDotLocalDraft?.tryRestore?.();
+    if (window.LiveDotEnv?.isOnline?.() && !IO.mapFile && !q.has('demo') && !q.has('stress') && q.get('from') !== 'agent'){
+      window.LiveDotLocalDraft?.enableCanvasAuth?.(!restoreRes?.restored && !hasExistingCanvasContent());
+    }
     if (restoreRes?.restored){
       document.querySelector('#first-map-guide')?.classList.remove('on');
       return;
@@ -287,9 +290,9 @@ const LiveDotUI = (() => {
     });
   }
 
-  function showOnlineUnauth(triggerEl){
+  function showOnlineUnauth(triggerEl, toggle = true){
     if (statusPop){
-      closePopoverStatus();
+      if (toggle) closePopoverStatus();
       return;
     }
     close();
@@ -329,9 +332,13 @@ const LiveDotUI = (() => {
     primary.className = 'sp-btn primary';
     primary.textContent = '登录 / 注册';
     primary.addEventListener('click', () => {
-      const targetUrl = window.LiveDotCloud?.loginUrl?.() || '/cloud/#/login?next=%2Fcloud%2F%23%2Fmaps';
+      const targetUrl = window.LiveDotLocalDraft?.canvasAuthUrl?.(hasExistingCanvasContent());
+      if (targetUrl === null){
+        note.textContent = '本地草稿未能保存，请先导出文件。';
+        return;
+      }
       closePopoverStatus();
-      location.assign(targetUrl);
+      location.assign(targetUrl || '/cloud/#/login');
     });
 
     const secondary = document.createElement('button');
@@ -343,24 +350,30 @@ const LiveDotUI = (() => {
       triggerEl?.focus?.();
     });
 
-    actions.append(primary, secondary);
+    const exportButton = document.createElement('button');
+    exportButton.type = 'button';
+    exportButton.className = 'sp-btn';
+    exportButton.textContent = '导出文件';
+    exportButton.addEventListener('click', () => { void exportMap(); });
+
+    actions.append(primary, exportButton, secondary);
     pop.append(title, body, note, actions);
     document.body.appendChild(pop);
     statusPop = pop;
 
-    const anchor = document.querySelector('#project-pill') || triggerEl;
+    const anchor = triggerEl || document.querySelector('#project-pill');
     if (anchor){
       const rect = anchor.getBoundingClientRect();
       const popWidth = Math.min(312, Math.max(220, window.innerWidth - 16));
       pop.style.width = `${popWidth}px`;
       const left = Math.max(8, Math.min(rect.left, window.innerWidth - popWidth - 8));
       pop.style.left = `${left}px`;
-      pop.style.top = `${Math.round(rect.bottom + 6)}px`;
+      pop.style.top = `${Math.round($('#topbar').getBoundingClientRect().bottom + 6)}px`;
     }
 
     const onOutside = (e) => {
       const t = e.target;
-      if (pop.contains(t) || t === document.querySelector('#sync-dot') || t === document.querySelector('#sync-label')) return;
+      if (pop.contains(t) || triggerEl?.contains(t) || t === document.querySelector('#sync-dot') || t === document.querySelector('#sync-label')) return;
       closePopoverStatus();
     };
     const onKey = (e) => {
@@ -455,7 +468,83 @@ const LiveDotUI = (() => {
     return true;
   }
 
-  return { onStatusChange, openStatus, closeStatus: close };
+  return { onStatusChange, openStatus, closeStatus: close, showOnlineUnauth };
 })();
 window.LiveDotUI = LiveDotUI;
+
+const CanvasAccount = (() => {
+  const online = Boolean(window.LiveDotEnv?.isOnline?.()) && !practiceMode;
+  const cloud = Boolean(window.LiveDotCloud?.isCloudEntry?.());
+  let signedIn = false;
+  let noticeShown = false;
+  let button = null;
+  if (online){
+    button = document.createElement('a');
+    button.id = 'canvas-account';
+    button.className = 'sp-btn primary';
+    button.textContent = '登录 / 注册';
+    button.href = cloud ? window.LiveDotCloud.loginUrl() : '/cloud/#/login';
+    button.addEventListener('click', event => {
+      if (signedIn || cloud) return;
+      event.preventDefault();
+      LiveDotUI.showOnlineUnauth(button);
+    });
+    $('#project-pill').after(button);
+    function checkSession(){
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1800);
+      fetch('/api/auth/me', { credentials:'same-origin', cache:'no-store', signal:controller.signal })
+        .then(response => response.ok ? response.json() : null)
+        .then(user => {
+          signedIn = Boolean(user?.id);
+          button.textContent = signedIn ? '我的地图' : '登录 / 注册';
+          button.href = signedIn ? '/cloud/#/maps' : (cloud ? window.LiveDotCloud.loginUrl() : '/cloud/#/login');
+        })
+        .catch(() => {})
+        .finally(() => clearTimeout(timer));
+    }
+    if (!cloud) checkSession();
+    window.addEventListener('pageshow', event => {
+      if (!event.persisted || cloud) return;
+      window.LiveDotLocalDraft?.resetCanvasAuth?.();
+      checkSession();
+    });
+  }
+  return {
+    signedIn(){
+      signedIn = true;
+      if (!button) return;
+      button.textContent = '我的地图';
+      button.href = '/cloud/#/maps';
+    },
+    saveShortcut(){
+      if (!online || cloud || signedIn) return false;
+      LiveDotUI.showOnlineUnauth(button, false);
+      return true;
+    },
+    nodeAdded(){
+      if (!online || cloud || signedIn || noticeShown || S.nodes.length !== 3 || q.has('demo') || q.has('stress')) return;
+      try {
+        if (localStorage.getItem('dotmap-third-node-login') === '1') return;
+        localStorage.setItem('dotmap-third-node-login', '1');
+      } catch { /* At most once per page if browser storage is disabled. */ }
+      noticeShown = true;
+      const hint = document.createElement('div');
+      hint.id = 'canvas-login-hint';
+      hint.className = 'status-popover';
+      const text = document.createElement('span');
+      text.setAttribute('role', 'status');
+      text.textContent = '登录后可以保存这张地图。';
+      const dismiss = document.createElement('button');
+      dismiss.type = 'button';
+      dismiss.className = 'sp-btn';
+      dismiss.textContent = '关闭';
+      dismiss.addEventListener('click', () => hint.remove());
+      hint.append(text, dismiss);
+      document.body.append(hint);
+      button.addEventListener('click', () => hint.remove(), { once:true });
+    },
+  };
+})();
+window.LiveDotCanvasAccount = CanvasAccount;
 

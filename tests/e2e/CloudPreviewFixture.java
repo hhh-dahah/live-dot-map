@@ -3,8 +3,10 @@ import java.sql.DriverManager;
 class CloudPreviewFixture {
     public static void main(String[] args) throws Exception {
         String url = System.getenv("SPRING_DATASOURCE_URL");
-        if (!url.matches("jdbc:mysql://127\\.0\\.0\\.1:3307/livedotmap(?:_preview_[a-f0-9]{12})?(?:\\?.*)?")) {
-            throw new IllegalArgumentException("Expected a local preview database");
+        String database = "l3".equals(System.getenv("I1_TARGET")) ? "livedotmap_l3" : "livedotmap";
+        if (url == null || !url.matches("jdbc:mysql://127\\.0\\.0\\.1:3307/(?:" + database
+                + "|livedotmap_preview_[a-f0-9]{12})(?:\\?.*)?")) {
+            throw new IllegalArgumentException("Expected the selected local fixture database or an isolated preview database");
         }
         if (args.length < 2 || !args[0].matches("expire|cleanup")) {
             throw new IllegalArgumentException("Expected expire or cleanup and fixture usernames");

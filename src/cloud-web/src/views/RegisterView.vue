@@ -4,8 +4,9 @@ import { useRoute, useRouter } from 'vue-router';
 import TopBar from '../components/TopBar.vue';
 import PasswordInput from '../components/PasswordInput.vue';
 import { authApi } from '../api/client.js';
-import { DEFAULT_NEXT_PATH, isSafeCustomNext, safeNextPath } from '../utils/safeNext.js';
+import { DEFAULT_NEXT_PATH, safeNextPath } from '../utils/safeNext.js';
 import { validatePassword, validateUsername } from '../utils/validation.js';
+import { useCanvasAuth } from '../utils/canvasAuth.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -25,12 +26,8 @@ const rawNext = computed(() => {
   return typeof value === 'string' ? value : '';
 });
 
-const hasCustomNext = computed(() => isSafeCustomNext(rawNext.value));
-const loginLink = computed(() => (
-  hasCustomNext.value
-    ? { path: '/login', query: { next: safeNextPath(rawNext.value) } }
-    : { path: '/login' }
-));
+const { flow, authLink, backToCanvas, complete } = useCanvasAuth(route, rawNext, submitting);
+const loginLink = computed(() => authLink('/login'));
 
 function checkUsername() {
   usernameError.value = validateUsername(username.value, { requiredMessage: '请填写用户名' });
@@ -81,8 +78,9 @@ async function onSubmit() {
   submitting.value = true;
   formError.value = '';
   try {
-    await authApi.register(username.value.trim(), password.value);
-    const target = safeNextPath(rawNext.value);
+    const token = flow.value?.token;
+    const user = await authApi.register(username.value.trim(), password.value);
+    const target = (token && await complete(user, token)) || safeNextPath(rawNext.value);
     navigateAfterRegister(target);
   } catch (err) {
     formError.value = err?.message || '注册失败，请稍后重试。';
@@ -94,7 +92,7 @@ async function onSubmit() {
 
 <template>
   <TopBar>
-    <RouterLink class="btn btn-ghost btn-sm" :to="loginLink">已有账号？登录</RouterLink>
+    <RouterLink class="btn btn-ghost btn-sm" :to="loginLink" :replace="Boolean(flow)">已有账号？登录</RouterLink>
   </TopBar>
 
   <main class="auth-main">
@@ -170,8 +168,9 @@ async function onSubmit() {
       </form>
 
       <p class="auth-switch">
-        已经有账号？<RouterLink :to="loginLink">去登录</RouterLink>
+        已经有账号？<RouterLink :to="loginLink" :replace="Boolean(flow)">去登录</RouterLink>
       </p>
+      <button v-if="flow" class="btn btn-ghost btn-block" type="button" :disabled="submitting" @click="backToCanvas">返回画布</button>
     </section>
   </main>
 </template>
