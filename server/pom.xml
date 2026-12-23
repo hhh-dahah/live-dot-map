@@ -19,6 +19,7 @@
 
     <properties>
         <java.version>17</java.version>
+        <mysql.version>26.10.0</mysql.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
     </properties>
