@@ -7,10 +7,14 @@ import org.junit.jupiter.api.Test;
 import java.net.http.HttpResponse;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.List;
 import java.util.Map;
+import java.util.TimeZone;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -80,8 +84,18 @@ class AuthIntegrationTest extends IntegrationTestBase {
         String cookie = extractSessionCookie(regResp);
         String tokenHash = TokenService.sha256Hex(extractSessionTokenValue(cookie));
 
-        Instant past = Instant.now().minus(1, ChronoUnit.HOURS);
-        jdbcTemplate.update("UPDATE sessions SET expires_at = ? WHERE token_hash = ?", Timestamp.from(past), tokenHash);
+        assertThat(send("GET", "/api/auth/me", null, Map.of("Cookie", cookie)).statusCode()).isEqualTo(200);
+        Instant past = Instant.now().minus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MILLIS);
+        int changed = jdbcTemplate.update(connection -> {
+            var ps = connection.prepareStatement("UPDATE sessions SET expires_at = ? WHERE token_hash = ?");
+            ps.setTimestamp(1, Timestamp.from(past), Calendar.getInstance(TimeZone.getTimeZone("UTC")));
+            ps.setString(2, tokenHash);
+            return ps;
+        });
+        assertThat(changed).isEqualTo(1);
+        Instant written = jdbcTemplate.queryForObject("SELECT expires_at FROM sessions WHERE token_hash = ?",
+                (rs, n) -> rs.getObject(1, LocalDateTime.class).toInstant(ZoneOffset.UTC), tokenHash);
+        assertThat(written).isEqualTo(past);
 
         HttpResponse<String> meResp = send("GET", "/api/auth/me", null, Map.of("Cookie", cookie));
         assertThat(meResp.statusCode()).isEqualTo(401);
