@@ -142,9 +142,9 @@ export const authApi = {
 
 export const mapsApi = {
   list: () => apiRequest('/api/maps'),
-  create: (title, document) => apiRequest('/api/maps', {
+  create: (title, document, expectedUserId) => apiRequest('/api/maps', {
     method: 'POST',
-    body: { title, document },
+    body: { title, document, expectedUserId },
   }),
   rename: (id, title) => apiRequest(`/api/maps/${encodeURIComponent(id)}`, {
     method: 'PATCH',

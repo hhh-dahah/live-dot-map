@@ -160,7 +160,7 @@ async function onCreateMap() {
   actionError.value = '';
   try {
     const doc = createInitialMapDocument(DEFAULT_MAP_TITLE);
-    const created = await mapsApi.create(DEFAULT_MAP_TITLE, doc);
+    const created = await mapsApi.create(DEFAULT_MAP_TITLE, doc, user.value.id);
     if (!created?.id) {
       throw new Error('创建成功但未返回地图编号，请刷新重试。');
     }
@@ -190,10 +190,11 @@ async function onImportFileChange(event) {
   if (importing.value) return;
   importing.value = true;
   actionError.value = '';
+  const expectedUserId = user.value.id;
   try {
     const text = await file.text();
     const { title, document } = parseImportedMapText(text, file.name);
-    const created = await mapsApi.create(title, document);
+    const created = await mapsApi.create(title, document, expectedUserId);
     if (!created?.id) {
       throw new Error('导入成功但未返回地图编号，请刷新查看。');
     }
@@ -223,7 +224,7 @@ async function onSaveLocalDraftToCloud() {
     const payloadDoc = JSON.parse(JSON.stringify(draft.document));
     payloadDoc.name = title;
 
-    const created = await mapsApi.create(title, payloadDoc);
+    const created = await mapsApi.create(title, payloadDoc, user.value.id);
     if (!created?.id) {
       throw new Error('保存成功但未返回地图编号，本地内容已保留。');
     }

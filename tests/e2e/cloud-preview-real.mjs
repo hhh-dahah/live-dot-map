@@ -197,7 +197,10 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
             await finish(page, stage);
 
             stage = '03-persistence';
+            const initialAccount = await page.evaluate(async () => (await (await fetch('/api/auth/me')).json()).id);
+            const createReply = response(page, 'POST', /^\/api\/maps$/, 201);
             await hit(button(page, '新建第一张地图'));
+            assert.equal((await createReply).request().postDataJSON().expectedUserId, initialAccount);
             await saved(page);
             const mapUrl = page.url();
             const initialNodes = await page.locator('.node[data-id]').count();
@@ -248,7 +251,9 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
             await visible(second.locator('#cloud-bar[data-state=conflict]'));
             await noticeIsReachable(second);
             await shot(second, stage);
+            const copyReply = response(second, 'POST', /^\/api\/maps$/, 201);
             await hit(button(second, '另存为新云端地图'));
+            assert.equal((await copyReply).request().postDataJSON().expectedUserId, initialAccount);
             await expect(second).not.toHaveURL(mapUrl);
             await saved(second);
             await visible(note(second, '第二页面改动'));

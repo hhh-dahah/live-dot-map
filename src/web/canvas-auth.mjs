@@ -106,7 +106,7 @@ export async function completeCanvasAuth(token, createMap, userId) {
     retireAnonymousCanvasDraft();
     const title = Array.from(draft.name.trim()).slice(0, 80).join('') || '未命名地图';
     const document = { ...draft.document, name: title };
-    const created = await createMap(title, document);
+    const created = await createMap(title, document, userId);
     if (!created?.id) throw new Error('保存响应未返回地图编号。');
     if (draftIdentity(store.load()) === expected) store.clear();
     return `/app.html?cloud=${encodeURIComponent(created.id)}`;

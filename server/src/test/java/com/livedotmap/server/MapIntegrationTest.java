@@ -26,6 +26,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MapIntegrationTest extends IntegrationTestBase {
 
     @Test
+    void createChecksExpectedAccountBeforeWriting() throws Exception {
+        var alice = registerUser("ExpectedAlice", "StrongPass123", "10.0.1.7");
+        var bob = registerUser("ExpectedBob", "StrongPass123", "10.0.1.8");
+        Map<String, String> aliceAuth = Map.of("Cookie", extractSessionCookie(alice));
+        Map<String, String> bobAuth = Map.of("Cookie", extractSessionCookie(bob));
+        String body = objectMapper.writeValueAsString(Map.of(
+                "title", "账号核对", "document", Map.of("nodes", List.of()),
+                "expectedUserId", parseJson(alice).get("id").asText()));
+
+        var rejected = send("POST", "/api/maps", body, bobAuth);
+        assertThat(rejected.statusCode()).isEqualTo(409);
+        assertThat(parseJson(rejected).at("/error/code").asText()).isEqualTo("ACCOUNT_CHANGED");
+        assertThat(parseJson(send("GET", "/api/maps", null, bobAuth)).get("maps").size()).isZero();
+        assertThat(parseJson(send("GET", "/api/maps", null, aliceAuth)).get("maps").size()).isZero();
+        assertThat(send("POST", "/api/maps", body, aliceAuth).statusCode()).isEqualTo(201);
+    }
+
+    @Test
     void crudRenameVersionConflictAndUtf8EmojiNestedJson() throws Exception {
         String cookie = extractSessionCookie(registerUser("MapperA", "StrongPass123", "10.0.1.1"));
         Map<String, String> auth = Map.of("Cookie", cookie);

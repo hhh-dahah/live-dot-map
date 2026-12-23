@@ -1165,7 +1165,7 @@ const LiveDotCloud = (() => {
     try{
       const res = await apiFetch('/api/maps', {
         method: 'POST',
-        body: { title: newTitle, document: doc },
+        body: { title: newTitle, document: doc, expectedUserId: state.userId },
       });
       if (res.status === 401){
         const draftOk = persistDraft(doc);
@@ -1173,6 +1173,10 @@ const LiveDotCloud = (() => {
         return;
       }
       if (!res.ok || !res.body?.id){
+        if (res.status === 409 && res.body?.error?.code === 'ACCOUNT_CHANGED'){
+          setCloudStatus('conflict', extractErrorMessage(res.body, '账号已切换，请刷新后重试。'));
+          return;
+        }
         const fallback = res.status === 409 ? '云端地图数量已达上限，请先删除不需要的地图。' : '另存为新地图失败，请稍后重试。';
         const msg = extractErrorMessage(res.body, fallback);
         // 另存失败：保持原有冲突状态和本机暂存

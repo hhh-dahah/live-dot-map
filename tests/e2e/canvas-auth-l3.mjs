@@ -48,9 +48,13 @@ test('L3 account entry against the isolated local proxy', { timeout: 160_000 }, 
           await page.locator(`#${mode}-password`).fill(pass);
           const response = page.waitForResponse(r => r.request().method() === 'POST' && r.url() === `${base}/api/auth/${mode}`);
           await hit(page.locator('button[type=submit]'));
-          assert.equal((await response).status(), mode === 'register' ? 201 : 200);
+          const reply = await response;
+          assert.equal(reply.status(), mode === 'register' ? 201 : 200);
           if (mode === 'register') stack.accounts.push(user);
+          return reply.json();
         }
+        const mapCreate = page => page.waitForResponse(r =>
+          r.request().method() === 'POST' && r.url() === `${base}/api/maps`);
         async function paint(page, fromHome = false, count = 3) {
           if (fromHome) {
             await go(page, base);
@@ -146,7 +150,9 @@ test('L3 account entry against the isolated local proxy', { timeout: 160_000 }, 
 
           await openAuth(page);
           await hit(page.getByRole('link', { name: '去注册', exact: true }));
-          await submit(page, 'register', account());
+          const automatic = mapCreate(page);
+          const signedUp = await submit(page, 'register', account());
+          assert.equal((await automatic).request().postDataJSON().expectedUserId, signedUp.id);
           await page.waitForURL(/\/app\.html\?cloud=/);
           await expect.poll(() => page.evaluate(() => S.nodes.length)).toBe(3);
           await page.reload();
@@ -201,6 +207,27 @@ test('L3 account entry against the isolated local proxy', { timeout: 160_000 }, 
           await expect(button(shared, '保存到云端')).toBeVisible();
           assert.equal(await draftCount(shared), 1);
           await shot(shared, '07-same-tab-account-switch');
+          const signedIn = await shared.request.get(`${base}/api/auth/me`).then(reply => reply.json());
+          const authenticate = async ({ user, pass }) => {
+            const reply = await shared.request.post(`${base}/api/auth/login`, {
+              headers: { 'X-LDM-Request': '1', Origin: base },
+              data: { username: user, password: pass },
+            });
+            assert.equal(reply.status(), 200);
+          };
+          await authenticate(existing);
+          const refused = mapCreate(shared);
+          await hit(button(shared, '保存到云端'));
+          const rejected = await refused;
+          assert.equal(rejected.request().postDataJSON().expectedUserId, signedIn.id);
+          assert.equal(rejected.status(), 409);
+          assert.equal((await rejected.json()).error.code, 'ACCOUNT_CHANGED');
+          await expect(shared.getByRole('alert')).toContainText('账号已切换');
+          assert.equal(await draftCount(shared), 1);
+          const mapList = await shared.request.get(`${base}/api/maps`).then(reply => reply.json());
+          assert.deepEqual(mapList.maps, []);
+          await shot(shared, '08-account-changed-draft-kept');
+          await authenticate(next);
           await hit(button(shared, '保存到云端'));
           await expect(shared.locator('.count-pill')).toHaveText('1 / 50');
 

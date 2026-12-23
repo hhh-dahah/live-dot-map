@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.livedotmap.server.security.AuthenticatedUser;
 import com.livedotmap.server.service.MapService;
+import com.livedotmap.server.web.ApiException;
 import com.livedotmap.server.web.ValidationUtils;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -42,6 +43,10 @@ public class MapController {
             @AuthenticationPrincipal AuthenticatedUser user,
             @RequestBody JsonNode body
     ) {
+        JsonNode expectedUserId = body.get("expectedUserId");
+        if (expectedUserId != null && !user.id().equals(expectedUserId.textValue())) {
+            throw new ApiException(HttpStatus.CONFLICT, "ACCOUNT_CHANGED", "账号已切换，请刷新后重试。");
+        }
         String title = ValidationUtils.requireValidTitle(body);
         ValidationUtils.SerializedDocument doc = ValidationUtils.requireValidDocument(body, objectMapper);
         MapService.CreatedMap created = mapService.create(user.id(), title, doc);
