@@ -148,22 +148,32 @@ export async function onRequest(context) {
   }
 
   // Preserve multiple Set-Cookie headers distinctly (Node 20+ undici getSetCookie).
+  let upstreamSetCookieCount = -1;
   if (typeof upstreamRes.headers.getSetCookie === "function") {
-    for (const sc of upstreamRes.headers.getSetCookie()) {
+    const cookies = upstreamRes.headers.getSetCookie();
+    upstreamSetCookieCount = cookies.length;
+    for (const sc of cookies) {
       resHeaders.append("set-cookie", sc);
     }
   } else {
     const sc = upstreamRes.headers.get("set-cookie");
     if (sc) {
+      upstreamSetCookieCount = 1;
       resHeaders.append("set-cookie", sc);
     }
   }
 
-  // Non-sensitive spike diagnostic header to confirm EdgeOne CF execution region.
+  const resSetCookieCount =
+    typeof resHeaders.getSetCookie === "function" ? resHeaders.getSetCookie().length : -1;
+
+  // Non-sensitive spike diagnostic headers
   const region = context?.server?.region;
   if (typeof region === "string" && region) {
     resHeaders.set("x-spike-eo-region", region);
   }
+  resHeaders.set("x-spike-node-version", process.version);
+  resHeaders.set("x-spike-upstream-sc-count", String(upstreamSetCookieCount));
+  resHeaders.set("x-spike-res-sc-count", String(resSetCookieCount));
 
   const status = upstreamRes.status;
   if (status === 204 || status === 304) {
