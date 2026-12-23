@@ -224,8 +224,8 @@ function addAnnotation(kind, id, point){
     const el = document.querySelector(`.annitem[data-ann="${a.id}"] .txt`);
     if (el) inlineEdit(el, a.text, v => {
       if (v && v !== a.text){
+        pushHistory();
         a.text = v;
-        document.dispatchEvent(new CustomEvent('dotmap:state-changed', { detail: { reason: 'ann-edit' } }));
       }
       render(); renderPanel();
     });
