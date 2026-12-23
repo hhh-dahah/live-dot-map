@@ -172,13 +172,16 @@ function toWorld(cx, cy){
   return { x:(cx - S.view.x) / S.view.k, y:(cy - S.view.y) / S.view.k };
 }
 function fitView(){
-  if (!S.nodes.length){ S.view = {x:innerWidth/2, y:innerHeight/2, k:1}; applyView(); return; }
+  const { l, t, w:width, h:height } = isPhoneScreen()
+    ? phoneFitArea() : { l:0, t:0, w:innerWidth, h:innerHeight };
+  const nodes = isPhoneScreen() ? S.nodes.filter(n => !n.archived && !n.shelved) : S.nodes;
+  if (!nodes.length){ S.view = {x:l + width/2, y:t + height/2, k:1}; applyView(); return; }
   let minX=1e9,minY=1e9,maxX=-1e9,maxY=-1e9;
-  for (const n of S.nodes){ minX=Math.min(minX,n.x-n.r); maxX=Math.max(maxX,n.x+n.r); minY=Math.min(minY,n.y-n.r-40); maxY=Math.max(maxY,n.y+n.r+40); }
-  for (const e of S.edges) if (!e.to){ const p=dangleEnd(e); minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y); }
-  const pad=90, w=maxX-minX+pad*2, h=maxY-minY+pad*2;
-  const k=Math.min(innerWidth/w, innerHeight/h, 1.15);
-  S.view = { k, x:(innerWidth-w*k)/2 - (minX-pad)*k, y:(innerHeight-h*k)/2 - (minY-pad)*k };
+  for (const n of nodes){ minX=Math.min(minX,n.x-n.r); maxX=Math.max(maxX,n.x+n.r); minY=Math.min(minY,n.y-n.r-40); maxY=Math.max(maxY,n.y+n.r+40); }
+  for (const e of S.edges) if (!e.to && (!isPhoneScreen() || !isEdgeArchived(e))){ const p=dangleEnd(e); minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y); }
+  const pad=isPhoneScreen() ? 36 : 90, w=maxX-minX+pad*2, h=maxY-minY+pad*2;
+  const k=Math.min(width/w, height/h, 1.15);
+  S.view = { k, x:l + (width-w*k)/2 - (minX-pad)*k, y:t + (height-h*k)/2 - (minY-pad)*k };
   applyView();
 }
 function zoomAt(cx, cy, f){

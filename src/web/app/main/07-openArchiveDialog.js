@@ -7,6 +7,12 @@ let popoverKind = '';
 function closePopover(){ popover.classList.remove('on'); popoverKind = ''; }
 function placePopover(anchor, heightGuess){
   const r = anchor.getBoundingClientRect();
+  if (isPhoneScreen()){
+    const { left, right, bottom } = $('#topbar').getBoundingClientRect();
+    popover.style.left = Math.max(left, Math.min(r.left, right - 280)) + 'px';
+    popover.style.top = (bottom + 6) + 'px';
+    return;
+  }
   popover.style.left = Math.max(8, Math.min(r.left, innerWidth - 296)) + 'px';
   popover.style.top = Math.min(r.bottom + 6, innerHeight - heightGuess - 8) + 'px';
 }
@@ -70,7 +76,7 @@ function openCompactNavMenu(x, y){
 $('#proj-btn').onclick = ev => {
   ev.stopPropagation();
   closeMenu();
-  if (document.documentElement.classList.contains('narrow-dock') || window.innerWidth < 680){
+  if (isPhoneScreen() || document.documentElement.classList.contains('narrow-dock') || window.innerWidth < 680){
     const rect = $('#project-pill').getBoundingClientRect();
     openCompactNavMenu(rect.left, rect.bottom + 6);
     return;
@@ -241,6 +247,7 @@ function bezPt(t, g){ const it = 1-t;
   return { x: it*it*g.x1 + 2*it*t*g.cpx + t*t*g.x2, y: it*it*g.y1 + 2*it*t*g.cpy + t*t*g.y2 }; }
 function clearMulti(){ S.multi = []; delFloat.classList.remove('on'); }
 viewport.addEventListener('pointerdown', ev => {
+  if (ev.pointerType === 'touch') return;
   closeMenu();
   if (ev.button !== 0 && ev.button !== 1) return;
   if (ev.target.closest('.chrome,#panel,#popover,.menu')) return;

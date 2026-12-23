@@ -111,7 +111,7 @@ function updateDockSpace(){
   const el = $('#panel');
   clampDockWidths();
   const shown = el.classList.contains('on') && !el.classList.contains('rail');
-  const w = shown ? Math.round(el.getBoundingClientRect().width) : 0;
+  const w = shown && !isSheetLayout() ? Math.round(el.getBoundingClientRect().width) : 0;
   document.documentElement.style.setProperty('--dockspace', w + 'px');
   const visibleW = window.innerWidth - w;
   document.documentElement.classList.toggle('narrow-dock', visibleW < 560);

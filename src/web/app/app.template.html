@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -35,8 +35,9 @@
   <span class="pilldiv"></span>
   <button class="pillbtn" id="map-btn" title="切换地图" aria-label="切换地图">
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1.8 2.5 4.5 8 7.2l5.5-2.7L8 1.8Z"/><path d="m2.5 8.3 5.5 2.7 5.5-2.7M2.5 11.6 8 14.3l5.5-2.7"/></svg>
-    <span class="pname" id="proj-name">未命名地图</span>
+    <span class="pname" id="proj-name">活点地图</span>
   </button>
+  <span id="sync-status"></span>
   <button class="icb" id="proj-menu-btn" title="更多" aria-label="更多">
     <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 5h12M3 9h12M3 13h12"/></svg><span class="upd-dot"></span>
   </button>
@@ -86,15 +87,17 @@
     </button>
   </div>
   <header>
+    <button type="button" id="panel-sheet-toggle" aria-label="展开侧栏" aria-expanded="false"><span></span></button>
     <span class="t" id="panel-title"></span>
     <span class="acts">
-      <button class="icb" id="panel-close" style="width:28px;height:28px">
+      <button class="icb" id="panel-close" title="关闭" aria-label="关闭">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m4 4 8 8M12 4l-8 8"/></svg>
       </button>
     </span>
   </header>
+  <div id="panel-quick-acts" class="panel-quick-acts"></div>
   <div class="body" id="panel-body"></div>
-  <footer><button class="icb" id="panel-more" title="更多" aria-label="更多" style="width:30px;height:30px">
+  <footer><button class="icb" id="panel-more" title="更多" aria-label="更多">
     <svg viewBox="0 0 18 18" fill="currentColor"><circle cx="4" cy="9" r="1.4"/><circle cx="9" cy="9" r="1.4"/><circle cx="14" cy="9" r="1.4"/></svg>
   </button></footer>
 </aside>

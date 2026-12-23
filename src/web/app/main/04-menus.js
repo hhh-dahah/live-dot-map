@@ -106,6 +106,7 @@ function nodeMenu(n, x, y){
   const isResolved = kind === 'problem' && n.resolved === true;
   const curStatus = isResolved ? 'resolved' : (kind === 'problem' ? 'problem' : 'normal');
   openMenu([
+    ...touchMenuItems('node', n),
     {id:'st-normal', icon:'<span style="width:9px;height:9px;border-radius:50%;background:var(--fg);display:inline-block"></span>', label:'设为普通节点', checked:curStatus==='normal', fn(){ setNodeStatus(n, 'normal'); }},
     {id:'st-problem', icon:'<span style="width:9px;height:9px;border-radius:50%;background:var(--danger);display:inline-block"></span>', label:'设为问题节点', checked:curStatus==='problem', fn(){ setNodeStatus(n, 'problem'); }},
     {id:'st-resolved', icon:'<span style="width:9px;height:9px;border-radius:50%;background:oklch(60% 0.015 260);display:inline-block"></span>', label:'标记为已解决', checked:curStatus==='resolved', fn(){ setNodeStatus(n, 'resolved'); }},
@@ -113,7 +114,7 @@ function nodeMenu(n, x, y){
     ...(curStatus === 'problem' ? [{id:'issue', icon:I.route, label:'从问题建立路线', fn(){ promoteToIssueRoute(n); }}] : []),
     {id:'archive-node', icon:'📦', label:'归档节点…', fn(){ void archiveNode(n); }},
     {id:'ann', icon:I.ann, label:'添加标注', fn(){ addAnnotation('node', n.id); }},
-    {id:'md', icon:I.md, label:'打开 Markdown', fn(){ openMd(n); }},
+    ...(window.LiveDotCloud?.active ? [] : [{id:'md', icon:I.md, label:'打开 Markdown', fn(){ openMd(n); }}]),
     {id:'ref', icon:I.ext, label:'复制引用给 Agent', fn(){ copyObjectRef('node', n); }},
     {sep:true},
     {id:'export-node', icon:I.save, label:'导出此节点 (.zip)', fn(){ void exportNodePack(n, false); }},
@@ -134,13 +135,14 @@ function nodeMenu(n, x, y){
 }
 function edgeMenu(e, x, y){
   openMenu([
+    ...touchMenuItems('edge', e),
     {id:'s', label:'标记成功', icon:'<span class="pip s" style="width:9px;height:9px;border-radius:50%;background:var(--success)"></span>', fn(){ setEdgeStatus(e,'success'); }},
     {id:'f', label:'标记失败', icon:'<span class="pip f" style="width:9px;height:9px;border-radius:50%;background:var(--danger)"></span>', fn(){ setEdgeStatus(e,'failed'); }},
     {id:'p', label:'标记待验证', icon:'<span class="pip p" style="width:9px;height:9px;border-radius:50%;background:var(--pending)"></span>', fn(){ setEdgeStatus(e,'pending'); }},
     ...(e.to ? [] : [{id:'link', icon:I.node, label:'新建连接节点', fn(){ createTargetNode(e); }}]),
     {sep:true},
     {id:'ann', icon:I.ann, label:'添加标注', fn(){ addAnnotation('edge', e.id); }},
-    {id:'md', icon:I.md, label:'打开 Markdown', fn(){ openMd(e); }},
+    ...(window.LiveDotCloud?.active ? [] : [{id:'md', icon:I.md, label:'打开 Markdown', fn(){ openMd(e); }}]),
     {id:'ref', icon:I.ext, label:'复制引用给 Agent', fn(){ copyObjectRef('edge', e); }},
     {sep:true},
     {id:'del', icon:I.trash, label:'删除', danger:true, fn(){ pushHistory();
@@ -218,6 +220,7 @@ function addAnnotation(kind, id, point){
   pushHistory(); S.anns.push(a); render(); renderPanel();
   // 行内编辑面板里的新标注
   requestAnimationFrame(() => {
+    if (isTouchUI()){ editAnnByTouch(a); return; }
     const el = document.querySelector(`.annitem[data-ann="${a.id}"] .txt`);
     if (el) inlineEdit(el, a.text, v => {
       if (v && v !== a.text){

@@ -333,7 +333,8 @@ const LiveDotCloud = (() => {
         if (state.entry){ onStatusDotClick(); return; }
         if (!window.LiveDotUI?.openStatus?.()) toast(dot.title || '连接状态');
       });
-      $('#project-pill')?.insertBefore(dot, $('#proj-menu-btn'));
+      $('#sync-status').append(dot);
+      syncTouchStatusFocus();
     }
     let label = $('#sync-label');
     if (!label){
@@ -344,7 +345,7 @@ const LiveDotCloud = (() => {
         if (state.entry){ onStatusDotClick(); return; }
         if (!window.LiveDotUI?.openStatus?.(label)) toast(dot.title || label.title || '连接状态');
       });
-      $('#project-pill')?.insertBefore(label, $('#proj-menu-btn'));
+      $('#sync-status').append(label);
     }
     return { dot, label };
   }
@@ -809,7 +810,7 @@ const LiveDotCloud = (() => {
     clearRetryTimer();
   }
 
-  async function reconcileConflict({ doc, docHash, seq, baseVersion, conflictRes }){
+  async function reconcileConflict({ doc, docHash, seq, baseVersion }){
     let getRes;
     try{
       getRes = await apiFetch(`/api/maps/${encodeURIComponent(state.mapId)}`);
@@ -918,8 +919,7 @@ const LiveDotCloud = (() => {
     state.currentConflictDoc = doc;
     state.inFlight = false;
     clearRetryTimer();
-    const curVer = Number.isInteger(cloudVersion) ? `（云端版本 ${cloudVersion}，当前基准 ${baseVersion}）` : '';
-    const conflictBase = `${extractErrorMessage(conflictRes.body, '这张地图已在别处更新，自动保存已暂停')}${curVer}`;
+    const conflictBase = '这张地图已在别处更新，自动保存已暂停。';
     setCloudStatus('conflict', draftOk ? conflictBase : draftStatusMessage(conflictBase));
   }
 
@@ -991,7 +991,7 @@ const LiveDotCloud = (() => {
       }
 
       if (res.status === 409 && extractErrorCode(res.body) === 'VERSION_CONFLICT'){
-        await reconcileConflict({ doc, docHash, seq, baseVersion, conflictRes: res });
+        await reconcileConflict({ doc, docHash, seq, baseVersion });
         return;
       }
 
@@ -1019,13 +1019,13 @@ const LiveDotCloud = (() => {
       const fallbackMsg = res.status === 429
         ? '请求过于频繁，稍后将自动重试。'
         : (res.status >= 500
-          ? `服务器暂时异常（${res.status}）${draftOk ? '，改动已暂存在本机' : ''}`
+          ? `暂时连不上云端${draftOk ? '，改动已暂存在本机' : ''}`
           : `保存暂时失败（${res.status}）${draftOk ? '，改动已暂存在本机' : ''}`);
       scheduleAutoRetry({
         status: res.status,
         retryAfterMs: res.retryAfterMs,
         baseStatus: 'error',
-        baseMessage: extractErrorMessage(res.body, fallbackMsg),
+        baseMessage: res.status >= 500 ? fallbackMsg : extractErrorMessage(res.body, fallbackMsg),
       });
     }catch(err){
       if (state.skipLeaveGuard){
@@ -1324,11 +1324,12 @@ const LiveDotCloud = (() => {
     return runRenameLoop();
   }
 
-  function promptDraftRestore(draft, cloudDoc, cloudTitle, cloudVersion){
-    const savedTime = draft.savedAt ? String(draft.savedAt).replace('T', ' ').slice(0, 19) + ' UTC' : '未知时间';
+  function promptDraftRestore(draft, cloudTitle){
+    const savedAt = new Date(draft.savedAt || NaN);
+    const savedTime = Number.isNaN(savedAt.getTime()) ? '未知时间' : savedAt.toLocaleString();
     showStateOverlay({
       title: '发现未保存的本机暂存',
-      body: `本机有一份更新的暂存内容（暂存时间：${savedTime}，基准版本：${draft.baseVersion}，云端当前版本：${cloudVersion}）。\n\n是否恢复这份暂存内容？选“丢弃暂存”将保留云端内容。`,
+      body: `本机有一份未保存的改动（暂存时间：${savedTime}）。\n\n是否恢复这份暂存内容？选“丢弃暂存”将保留云端内容。`,
       actions: [
         {
           label: '丢弃暂存',
@@ -1362,10 +1363,10 @@ const LiveDotCloud = (() => {
     let slowHintShown = false;
     const slowTimer = setTimeout(() => {
       slowHintShown = true;
-      setCloudStatus('loading', '正在连接服务器，首次唤醒可能较慢，请稍候…');
+      setCloudStatus('loading', '正在连接服务器，请稍候…');
       showStateOverlay({
         title: '正在连接服务器',
-        body: '首次唤醒后端可能较慢，正在读取你的云端地图，请稍候…',
+        body: '正在读取你的云端地图，请稍候…',
         actions: [
           { label: '返回云端地图', onClick: () => goTo(CLOUD_URL_MAPS) },
         ],
@@ -1408,7 +1409,7 @@ const LiveDotCloud = (() => {
       setCloudStatus('offline', err?.isTimeout ? '连接服务器超时，请检查网络或稍后重试。' : '无法连接服务器，请检查网络后重试。');
       showStateOverlay({
         title: '无法连接服务器',
-        body: err?.isTimeout ? '连接服务器超时，后端可能仍在启动中，请稍后重试。' : '暂时无法验证登录状态，请检查网络后重试。',
+        body: err?.isTimeout ? '暂时连不上云端，请稍后重试。' : '暂时无法验证登录状态，请检查网络后重试。',
         actions: [
           { label: '返回云端地图', onClick: () => goTo(CLOUD_URL_MAPS) },
           { label: '重试', primary: true, onClick: () => { void boot(); } },
@@ -1440,7 +1441,7 @@ const LiveDotCloud = (() => {
     state.username = String(meRes.body.username || '');
 
     // 2. 读取云端地图
-    setCloudStatus('loading', slowHintShown ? '正在连接服务器，首次唤醒可能较慢，请稍候…' : '正在连接服务器，读取云端地图…');
+    setCloudStatus('loading', slowHintShown ? '正在连接服务器，请稍候…' : '正在连接服务器，读取云端地图…');
     let mapRes;
     try{
       mapRes = await apiFetch(`/api/maps/${encodeURIComponent(state.mapId)}`, { timeoutMs: BOOT_TIMEOUT_MS });
@@ -1449,7 +1450,7 @@ const LiveDotCloud = (() => {
       setCloudStatus('offline', err?.isTimeout ? '读取云端地图超时，请稍后重试。' : '网络异常，无法读取云端地图。');
       showStateOverlay({
         title: '读取地图失败',
-        body: err?.isTimeout ? '读取云端地图超时，后端可能仍在启动中，请重试。' : '网络异常，无法读取云端地图，请重试。',
+        body: err?.isTimeout ? '暂时连不上云端，请稍后重试。' : '网络异常，无法读取云端地图，请重试。',
         actions: [
           { label: '返回云端地图', onClick: () => goTo(CLOUD_URL_MAPS) },
           { label: '重试', primary: true, onClick: () => { void boot(); } },
@@ -1553,7 +1554,7 @@ const LiveDotCloud = (() => {
         state.halted = 'conflict';
         state.currentConflictDoc = draft.document;
         activateWithDoc(draft.document, draft.title || cloudTitle, () => {
-          setCloudStatus('conflict', `本机暂存基于版本 ${draftBase}，云端已更新到版本 ${cloudVersion}，自动保存已暂停。`);
+          setCloudStatus('conflict', '这张地图已在别处更新，自动保存已暂停。');
         });
         return;
       }
@@ -1561,7 +1562,7 @@ const LiveDotCloud = (() => {
         state.halted = 'conflict';
         state.currentConflictDoc = draft.document;
         activateWithDoc(draft.document, draft.title || cloudTitle, () => {
-          setCloudStatus('conflict', `本机暂存版本（${draft.baseVersion ?? '?'}）与云端（${cloudVersion}）不一致，自动保存已暂停。`);
+          setCloudStatus('conflict', '这张地图已在别处更新，自动保存已暂停。');
         });
         return;
       }
@@ -1569,14 +1570,14 @@ const LiveDotCloud = (() => {
         // 基准版本一致且内容不同：先显示云端版本，弹框让用户选恢复或丢弃，不自动覆盖
         activateWithDoc(cloudDoc, cloudTitle, () => {
           setCloudStatus('dirty', '发现本机未保存暂存，等待你确认');
-          promptDraftRestore(draft, cloudDoc, cloudTitle, cloudVersion);
+          promptDraftRestore(draft, cloudTitle);
         });
         return;
       }
       // 即使暂存时间较早，只要与云端不同也不静默覆盖，仍让用户决定
       activateWithDoc(cloudDoc, cloudTitle, () => {
         setCloudStatus('dirty', '发现本机暂存，等待你确认');
-        promptDraftRestore(draft, cloudDoc, cloudTitle, cloudVersion);
+        promptDraftRestore(draft, cloudTitle);
       });
       return;
     }

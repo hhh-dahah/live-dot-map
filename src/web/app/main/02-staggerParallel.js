@@ -104,7 +104,8 @@ function tryFastPositionRender(structure){
   for (const n of moved) renderCache.positions.set(n.id,{x:n.x,y:n.y});
   return true;
 }
-function render(){
+function render(){ renderNow(); }
+function renderNow(){
   document.body.classList.toggle('show-ntime', S.showNodeTime === true);
   document.body.classList.toggle('show-nums-badge', S.showNums === true);
   rebuildObjectIndexes();

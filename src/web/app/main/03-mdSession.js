@@ -38,6 +38,7 @@ function isLegacyResult(n){
 
 function renderPanel(){
   const p = $('#panel'), body = $('#panel-body'), title = $('#panel-title');
+  renderQuickActs();
   /* 选中即展开:收起细边条状态下点节点/线,自动弹回面板,避免「点了没反应」 */
   const expandRail = () => { if (p.classList.contains('rail')){ p.classList.remove('rail'); dockStore.set('dock-rail','0'); } };
   if (mdSession){ p.classList.add('on'); expandRail(); updateDockSpace(); return; } // 编辑模式:详情三节已被 .editing 隐藏,不覆盖内容
@@ -75,7 +76,7 @@ function renderPanel(){
         ${[['normal','普通'],['problem','问题'],['resolved','已解决']].map(([st,label]) => `<button class="${curStatus===st?'on':''}" data-val="${st}">${label}</button>`).join('')}
       </div>`) +
       sourceBlock(n) +
-      field('Markdown', `<div class="v link" data-act="open-md">${I.md}<span class="mono">${esc(n.md)}</span>${I.ext}</div>`) +
+      (window.LiveDotCloud?.active ? '' : field('Markdown', `<div class="v link" data-act="open-md">${I.md}<span class="mono">${esc(n.md)}</span>${I.ext}</div>`)) +
       annBlock('node', n.id) +
       (!S.routes.some(r => r.source === n.id) && curStatus === 'problem'
         ? `<button class="addline" data-act="promote">${I.route} 从此问题建立路线</button>` : '') +
@@ -102,7 +103,7 @@ function renderPanel(){
       (e.status === 'success'
         ? field('目标节点', `<div class="v" style="cursor:default">${esc(nodeById(e.to)?.name || '—')}</div>`)
         : '') +
-      field('Markdown', `<div class="v link" data-act="open-md">${I.md}<span class="mono">${esc(e.md)}</span>${I.ext}</div>`) +
+      (window.LiveDotCloud?.active ? '' : field('Markdown', `<div class="v link" data-act="open-md">${I.md}<span class="mono">${esc(e.md)}</span>${I.ext}</div>`)) +
       annBlock('edge', e.id) +
       `<button class="addline" data-act="toggle-archive">${e.archived ? '取消归档（恢复显示）' : '归档此方案（弱化显示，不删数据）'}</button>` +
       (S.showNums ? `<div class="pnum">编号 #${e.id.slice(1)}</div>` : '');
@@ -228,9 +229,12 @@ function openMenu(items, x, y, parent){
     `<button data-mi="${esc(it.id)}" class="${it.danger?'danger':''}${it.sub?'has-sub':''}">${it.icon||''}<span>${esc(it.label)}</span>${it.sub?'<i class="mchev sub">›</i>':''}${it.checked?I.check:''}${it.kbd?`<kbd class="mkbd">${esc(it.kbd)}</kbd>`:''}</button>`
   ).join('');
   menu.classList.add('on');
-  const mw = 218, mh = items.length * 36 + 16;
-  menu.style.left = Math.min(x, innerWidth - mw - 8) + 'px';
-  menu.style.top = Math.min(y, innerHeight - mh - 8) + 'px';
+  if (isPhoneScreen() || isTouchUI()) placeTouchMenu(x, y);
+  else {
+    menu.style.left = Math.min(x, innerWidth - 218 - 8) + 'px';
+    menu.style.top = Math.min(y, innerHeight - (items.length * 36 + 16) - 8) + 'px';
+  }
+  menu.scrollTop = 0;
   menu._items = items;
   menu._parent = parent;
   menu._pos = { x, y };

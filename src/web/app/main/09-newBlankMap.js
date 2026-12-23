@@ -165,12 +165,18 @@ function queueReadOnlyRestore(){
 function acceptMapDocument(document, source='import'){
   if (!window.LiveDotFallback) throw new Error('地图兼容层尚未就绪');
   const prepared = window.LiveDotFallback.prepareFallbackDocument(document);
+  abortTouch();
+  const previousView = S.view;
   IO.sourceDocument = JSON.parse(JSON.stringify(prepared.document));
   IO.sourceVersion = prepared.sourceVersion;
   IO.readOnly = prepared.readOnly;
   IO.silent = true; deserialize(prepared.document); IO.silent = false;
-  applyName(); render(); renderPanel();
-  if (prepared.document.view) applyView(); else fitView();
+  applyName();
+  if (isPhoneScreen()) renderNow(); else render();
+  renderPanel();
+  if (!applyPhoneView(previousView, source, prepared.document)){
+    if (prepared.document.view) applyView(); else fitView();
+  }
   syncBadge();
   if (prepared.readOnly) queueMicrotask(() => window.LiveDotApp?.setStatus('readonly', `这个文件版本太新，只能看不能改`));
   else if (source !== 'bridge' && source !== 'cloud'){
@@ -199,7 +205,8 @@ function syncBadge(){
       if (window.LiveDotCloud?.isCloudEntry?.()){ window.LiveDotCloud.onStatusClick?.(); return; }
       if (!window.LiveDotUI?.openStatus?.(dot)) toast(dot.title || '连接状态');
     });
-    $('#project-pill').insertBefore(dot, $('#proj-menu-btn'));
+    $('#sync-status').append(dot);
+    syncTouchStatusFocus();
   }
   let label = $('#sync-label');
   if (!label){
@@ -208,7 +215,7 @@ function syncBadge(){
       if (window.LiveDotCloud?.isCloudEntry?.()){ window.LiveDotCloud.onStatusClick?.(); return; }
       if (!window.LiveDotUI?.openStatus?.(label)) toast(dot.title || label.title || '连接状态');
     });
-    $('#project-pill').insertBefore(label, $('#proj-menu-btn'));
+    $('#sync-status').append(label);
   }
   // 云端模式与桥接模式各自接管状态灯，纯文件模式由 IO 状态兜底
   if (window.LiveDotCloud?.isCloudEntry?.()){
