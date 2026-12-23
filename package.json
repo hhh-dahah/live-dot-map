@@ -19,6 +19,7 @@
     "worktree:link": "node scripts/worktree-link.mjs",
     "start-task": "node scripts/start-task.mjs",
     "dev": "node scripts/dev-serve.mjs",
+    "cloud:dev": "node scripts/cloud-dev.mjs",
     "build": "npm run build:core && npm run build:app && npm run build:bridge",
     "test": "npm run build:core && node scripts/test-isolated.mjs",
     "test:core": "npm run build:core && node --test tests/core/*.test.mjs",

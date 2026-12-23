@@ -1,0 +1,9 @@
+target/
+.env.local
+*.env
+*.log
+.git/
+.gitignore
+README.md
+run-local.ps1
+src/test/

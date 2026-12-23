@@ -31,6 +31,9 @@ landing/tsconfig.tsbuildinfo
 *.env
 *.secrets
 *.credentials
+.env.local
+server/.env.local
+server/target/
 
 # 平台登录/控制台截图与抓取快照，不进入源码或发布物料
 edgeone-config.yml
