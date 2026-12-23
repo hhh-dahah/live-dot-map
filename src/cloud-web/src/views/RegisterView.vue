@@ -7,6 +7,7 @@ import { authApi } from '../api/client.js';
 import { DEFAULT_NEXT_PATH, safeNextPath } from '../utils/safeNext.js';
 import { validatePassword, validateUsername } from '../utils/validation.js';
 import { useCanvasAuth } from '../utils/canvasAuth.js';
+import { retireAnonymousCanvasDraft } from '../../../web/canvas-auth.mjs';
 
 const route = useRoute();
 const router = useRouter();
@@ -81,6 +82,7 @@ async function onSubmit() {
     const token = flow.value?.token;
     const user = await authApi.register(username.value.trim(), password.value);
     const target = (token && await complete(user, token)) || safeNextPath(rawNext.value);
+    retireAnonymousCanvasDraft();
     navigateAfterRegister(target);
   } catch (err) {
     formError.value = err?.message || '注册失败，请稍后重试。';

@@ -17,7 +17,7 @@ import {
   removeCloudDraft,
 } from '../../../web/cloud-draft.mjs';
 import { createDraftStore, readUnuploadedLocalDraft } from '../../../web/sync.mjs';
-import { takeCanvasAuthError } from '../../../web/canvas-auth.mjs';
+import { retireAnonymousCanvasDraft, takeCanvasAuthError } from '../../../web/canvas-auth.mjs';
 
 const MAX_MAPS = 50;
 
@@ -126,6 +126,7 @@ async function loadPage() {
     const me = await authApi.me();
     user.value = me;
     actionError.value = takeCanvasAuthError(me?.id);
+    if (me?.id) retireAnonymousCanvasDraft();
     const data = await mapsApi.list();
     maps.value = sortMapsByUpdatedDesc(Array.isArray(data?.maps) ? data.maps : []);
     refreshCloudDraftFlags();
@@ -368,6 +369,7 @@ async function performLogout() {
   if (userId) {
     discardCloudSession(userId);
   }
+  retireAnonymousCanvasDraft();
   logoutSubmitting.value = false;
   logoutOpen.value = false;
   router.replace({ path: '/login' });

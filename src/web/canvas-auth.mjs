@@ -2,6 +2,7 @@ import { createDraftStore, readUnuploadedLocalDraft } from './sync.mjs';
 
 const FLOW_KEY = 'ldm-canvas-auth:v1';
 const ERROR_KEY = `${FLOW_KEY}:error`;
+const ANONYMOUS_DRAFT_KEY = `${FLOW_KEY}:anonymous-draft`;
 const MAX_AGE_MS = 30 * 60 * 1000;
 
 export function draftIdentity(record) {
@@ -10,10 +11,40 @@ export function draftIdentity(record) {
     ? `${writerId}:${writeSeq}:${record.hash}` : null;
 }
 
+export function isAnonymousCanvasDraft(identity) {
+  try {
+    return Boolean(identity && sessionStorage.getItem(ANONYMOUS_DRAFT_KEY) === identity
+      && localStorage.getItem(ANONYMOUS_DRAFT_KEY) === identity);
+  } catch {
+    return false;
+  }
+}
+
+export function rememberAnonymousCanvasDraft(identity) {
+  if (!identity) return;
+  try {
+    sessionStorage.setItem(ANONYMOUS_DRAFT_KEY, identity);
+    localStorage.setItem(ANONYMOUS_DRAFT_KEY, identity);
+  } catch {
+    // Automatic upload requires both markers.
+  }
+}
+
+export function retireAnonymousCanvasDraft() {
+  resetCanvasAuth();
+  try {
+    localStorage.removeItem(ANONYMOUS_DRAFT_KEY);
+    sessionStorage.removeItem(ANONYMOUS_DRAFT_KEY);
+  } catch {
+    // Local document data is deliberately left intact.
+  }
+}
+
 export function startCanvasAuth(record) {
   try {
     const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
-    const draft = draftIdentity(record);
+    const identity = draftIdentity(record);
+    const draft = isAnonymousCanvasDraft(identity) ? identity : null;
     sessionStorage.setItem(FLOW_KEY, JSON.stringify({ token, draft, at: Date.now() }));
     if (draft) localStorage.setItem(FLOW_KEY, token);
     return `/cloud/#/login?canvas=${token}`;
@@ -35,7 +66,7 @@ export function readCanvasAuth(token) {
 
 export function cancelCanvasAuth(token) {
   try {
-    if (!readCanvasAuth(token)) return;
+    if (!token || JSON.parse(sessionStorage.getItem(FLOW_KEY))?.token !== token) return;
     sessionStorage.removeItem(FLOW_KEY);
     if (localStorage.getItem(FLOW_KEY) === token) localStorage.removeItem(FLOW_KEY);
   } catch {
@@ -55,14 +86,14 @@ export async function completeCanvasAuth(token, createMap, userId) {
   const consume = () => {
     const flow = readCanvasAuth(token);
     if (!flow) return null;
-    const pending = flow.draft && localStorage.getItem(FLOW_KEY) === token;
+    const pending = isAnonymousCanvasDraft(flow.draft) && localStorage.getItem(FLOW_KEY) === token;
     cancelCanvasAuth(token);
     return pending ? flow.draft : null;
   };
   try {
     // Duplicating the authentication tab can copy sessionStorage, but only one tab may consume the flow.
     if (!navigator.locks) {
-      const pending = readCanvasAuth(token)?.draft && localStorage.getItem(FLOW_KEY) === token;
+      const pending = isAnonymousCanvasDraft(readCanvasAuth(token)?.draft) && localStorage.getItem(FLOW_KEY) === token;
       cancelCanvasAuth(token);
       if (pending) throw new Error('此浏览器无法安全地自动保存，请手动保存。');
       return null;
@@ -71,7 +102,8 @@ export async function completeCanvasAuth(token, createMap, userId) {
     if (!expected) return null;
     const store = createDraftStore({ key: 'map' });
     const draft = readUnuploadedLocalDraft({ draftStore: store });
-    if (!draft.hasDraft || draftIdentity(draft) !== expected) return null;
+    if (!draft.hasDraft || draftIdentity(draft) !== expected || !isAnonymousCanvasDraft(expected)) return null;
+    retireAnonymousCanvasDraft();
     const title = Array.from(draft.name.trim()).slice(0, 80).join('') || '未命名地图';
     const document = { ...draft.document, name: title };
     const created = await createMap(title, document);

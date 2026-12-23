@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { completeCanvasAuth, readCanvasAuth, startCanvasAuth, takeCanvasAuthError } from '../../src/web/canvas-auth.mjs';
+import { completeCanvasAuth, draftIdentity, readCanvasAuth, rememberAnonymousCanvasDraft, startCanvasAuth, takeCanvasAuthError } from '../../src/web/canvas-auth.mjs';
 
 test('a browser without Web Locks keeps the draft and does not create a cloud map', async (t) => {
   function storage() {
@@ -17,6 +17,7 @@ test('a browser without Web Locks keeps the draft and does not create a cloud ma
     t.after(() => previous ? Object.defineProperty(globalThis, name, previous) : delete globalThis[name]);
   }
   const record = { metadata: { writerId: 'test', writeSeq: 1 }, hash: 'test-hash' };
+  rememberAnonymousCanvasDraft(draftIdentity(record));
   const url = startCanvasAuth(record);
   const token = new URLSearchParams(url.split('?')[1]).get('canvas');
   const draftKey = 'live-dot-map:map';

@@ -9,9 +9,10 @@ import { parseEnvFile } from '../../scripts/cloud-dev.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const jarFile = join(root, 'server/target/livedotmap-server.jar');
-const l3 = process.env.I1_TARGET === 'l3';
-const backendPort = l3 ? 8090 : 8080;
-export const proxyPort = l3 ? 8798 : 8788;
+const target = process.env.I1_TARGET;
+const isolated = target === 'l3' || target === 'a3';
+const backendPort = Number(process.env.I1_BACKEND_PORT ?? (isolated ? 8090 : 8080));
+export const proxyPort = Number(process.env.I1_PROXY_PORT ?? (isolated ? 8798 : 8788));
 const healthUrl = `http://127.0.0.1:${proxyPort}/api/health`;
 
 async function requireFreePort(port) {
@@ -28,7 +29,8 @@ export async function launchStack() {
   const { I1_ENV_FILE, JAVA_HOME } = process.env;
   assert.ok(I1_ENV_FILE && JAVA_HOME, 'Set I1_ENV_FILE and JAVA_HOME before running');
   const config = parseEnvFile(await readFile(I1_ENV_FILE, 'utf8'));
-  const expectedDb = l3 ? 'livedotmap_l3' : 'livedotmap';
+  config.SPRING_DATASOURCE_URL = process.env.I1_DATASOURCE_URL ?? config.SPRING_DATASOURCE_URL;
+  const expectedDb = isolated ? `livedotmap_${target}` : 'livedotmap';
   const allowedDb = new RegExp('^jdbc:mysql://127\\.0\\.0\\.1:3307/(?:' + expectedDb
     + '|livedotmap_preview_[a-f0-9]{12})(?:\\?.*)?$');
   assert.ok(allowedDb.test(config.SPRING_DATASOURCE_URL),
@@ -40,6 +42,7 @@ export async function launchStack() {
     LDM_COOKIE_SECURE: 'false' };
   const proxyEnv = { ...process.env, LDM_PROXY_SECRET: config.LDM_PROXY_SECRET,
     LDM_BACKEND_URL: `http://127.0.0.1:${backendPort}` };
+  if (target === 'a3') proxyEnv.LDM_STATIC_DIR = join(root, '.deploy');
   const accounts = [];
   let backend;
   let proxy;

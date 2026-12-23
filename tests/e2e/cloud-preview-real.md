@@ -24,6 +24,9 @@ L3 独占环境可设 `$env:I1_TARGET = 'l3'`，此时改用 8090、8798，
 在新的独立库中，设置 `I1_TARGET=l3` 后可运行 `node --test tests/e2e/canvas-auth-l3.mjs`，
 该脚本同样自行启停服务，默认测试两个尺寸。截图变量为 `L3_SCREENSHOTS`；
 另设 `L3_BACKEND_OFF=1` 可单独验证代理仍运行、后端停止的场景。
+两套脚本也支持 `I1_TARGET=a3`，端口同 L3，数据库改用独占的 `livedotmap_a3`。
+可用 `I1_DATASOURCE_URL` 仅覆盖 JDBC 地址，仍从 `I1_ENV_FILE` 读取凭据；
+`I1_BACKEND_PORT` 和 `I1_PROXY_PORT` 可按需覆盖端口。
 Chrome 仅把 `preview.ldm.test` 解析到本机，以正常触发线上 UI，不改系统 DNS，
 不拦截或模拟业务请求。测试操作由页面发起；退出用例暂缓将真实保存响应交给画布。
 数据库辅助程序

@@ -14,12 +14,12 @@ const template = JSON.parse(await readFile(new URL('../../agent-kit/map.template
 expect.configure({ timeout: 7000 });
 
 test('L3 account entry against the isolated local proxy', { timeout: 160_000 }, async t => {
-  assert.equal(process.env.I1_TARGET, 'l3', 'Set I1_TARGET=l3 for the L3 fixture');
+  assert.ok(['l3', 'a3'].includes(process.env.I1_TARGET), 'Set I1_TARGET=l3 or a3 for the L3 fixture');
   if (shots) await mkdir(shots, { recursive: true });
   const stack = await launchStack();
   t.after(() => stack.close());
   if (process.env.L3_BACKEND_OFF === '1') await stack.stopBackend();
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--no-proxy-server'] });
+  const browser = await chromium.launch({ channel: 'chrome', timeout: 10_000, args: ['--no-proxy-server'] });
   try {
     for (const width of [1440, 390]) {
       await t.test(`${width}px`, { timeout: 75_000 }, async () => {
@@ -38,6 +38,7 @@ test('L3 account entry against the isolated local proxy', { timeout: 160_000 }, 
           await context.addInitScript(() => { window.__LIVEDOT_FORCE_ONLINE__ = true; });
           const page = await context.newPage();
           page.setDefaultTimeout(7000);
+          page.setDefaultNavigationTimeout(9000);
           return page;
         }
         const go = (page, url) => page.goto(url, { waitUntil: 'domcontentloaded' });
@@ -175,6 +176,33 @@ test('L3 account entry against the isolated local proxy', { timeout: 160_000 }, 
           await expect(reopened.locator('.count-pill')).toHaveText('0 / 50');
           await expect(button(reopened, '保存到云端')).toBeVisible();
           assert.equal(await draftCount(reopened), 1);
+
+          const shared = await newPage();
+          await paint(shared, false, 1);
+          await expect.poll(() => draftCount(shared)).toBe(1);
+          await go(shared, `${base}/cloud/#/login`);
+          await submit(shared, 'login', existing);
+          await expect(shared.locator('.count-pill')).toHaveText('0 / 50');
+          await expect(button(shared, '保存到云端')).toBeVisible();
+          await hit(button(shared, '退出'));
+          await shared.waitForURL(/\/cloud\/#\/login$/);
+          await shared.goBack();
+          await shared.waitForURL(app);
+          await expect.poll(() => shared.evaluate(() => S.nodes.length)).toBe(1);
+          await openAuth(shared);
+          const next = account();
+          const setup = await newPage();
+          await go(setup, `${base}/cloud/#/register`);
+          await submit(setup, 'register', next);
+          await expect(setup.locator('.count-pill')).toHaveText('0 / 50');
+          await submit(shared, 'login', next);
+          await shared.waitForURL(maps);
+          await expect(shared.locator('.count-pill')).toHaveText('0 / 50');
+          await expect(button(shared, '保存到云端')).toBeVisible();
+          assert.equal(await draftCount(shared), 1);
+          await shot(shared, '07-same-tab-account-switch');
+          await hit(button(shared, '保存到云端'));
+          await expect(shared.locator('.count-pill')).toHaveText('1 / 50');
 
           for (const failure of ['offline', 'large', 'full', 'no-locks']) {
             const failed = await newPage();

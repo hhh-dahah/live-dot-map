@@ -8,7 +8,7 @@ import {
   validateForDraft,
 } from './shared.mjs';
 import { createDraftStore, createSyncController, readUnuploadedLocalDraft } from './sync.mjs';
-import { draftIdentity, resetCanvasAuth, startCanvasAuth } from './canvas-auth.mjs';
+import { draftIdentity, isAnonymousCanvasDraft, rememberAnonymousCanvasDraft, resetCanvasAuth, retireAnonymousCanvasDraft, startCanvasAuth } from './canvas-auth.mjs';
 import { EdgeSpatialIndex, ParallelIndex, buildEdgeIndex, cullPoints, visibleWorldBounds } from './scene-index.mjs';
 
 const STATUS_LABEL = Object.freeze({
@@ -264,6 +264,12 @@ export function installWebRuntime(options = {}) {
     const current = readSerializedState();
     if (!current) return null;
     try {
+      if (ownsCanvasDraft) {
+        const previous = draftStore.inspect();
+        if (previous.status !== 'empty' && !isAnonymousCanvasDraft(draftIdentity(previous.record))) {
+          ownsCanvasDraft = false;
+        }
+      }
       const canonical = canonicalizeMarkdownFields(current);
       const validated = validateForDraft(canonical);
       const result = sync.saveDraftResult(canonical, {
@@ -291,8 +297,10 @@ export function installWebRuntime(options = {}) {
         draftState.canSave = true;
         draftState.lastError = null;
         if (ownsCanvasDraft) {
+          const identity = draftIdentity(result.record);
+          rememberAnonymousCanvasDraft(identity);
           try {
-            history.replaceState({ ...history.state, ldmCanvasDraft: draftIdentity(result.record) }, '');
+            history.replaceState({ ...history.state, ldmCanvasDraft: identity }, '');
           } catch { /* Reloads fall back to manual draft upload. */ }
         }
       }
@@ -551,10 +559,14 @@ export function installWebRuntime(options = {}) {
       const identity = draftIdentity(current.record);
       ownsCanvasDraft = Boolean(
         (allowNew && current.status === 'empty') ||
-        (identity && identity === history.state?.ldmCanvasDraft)
+        (identity && identity === history.state?.ldmCanvasDraft && isAnonymousCanvasDraft(identity))
       );
     },
     resetCanvasAuth,
+    associateCanvasDraft() {
+      ownsCanvasDraft = false;
+      retireAnonymousCanvasDraft();
+    },
     canvasAuthUrl(hasContent) {
       const result = hasContent ? flushDraftNow() : null;
       if (hasContent && !result?.persisted && canUseLocalDraft()) return null;

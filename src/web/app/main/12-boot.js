@@ -193,7 +193,8 @@ if (practiceMode){
   function runLocalDraftRestoreAndGuide(){
     const restoreRes = window.LiveDotLocalDraft?.tryRestore?.();
     if (window.LiveDotEnv?.isOnline?.() && !IO.mapFile && !q.has('demo') && !q.has('stress') && q.get('from') !== 'agent'){
-      window.LiveDotLocalDraft?.enableCanvasAuth?.(!restoreRes?.restored && !hasExistingCanvasContent());
+      if (window.LiveDotCanvasAccount?.isSignedIn()) window.LiveDotLocalDraft?.associateCanvasDraft?.();
+      else window.LiveDotLocalDraft?.enableCanvasAuth?.(!restoreRes?.restored && !hasExistingCanvasContent());
     }
     if (restoreRes?.restored){
       document.querySelector('#first-map-guide')?.classList.remove('on');
@@ -519,11 +520,13 @@ const CanvasAccount = (() => {
   return {
     signedIn(){
       signedIn = true;
+      if (online && !cloud) window.LiveDotLocalDraft?.associateCanvasDraft?.();
       $('#canvas-login-hint')?.remove();
       if (!button) return;
       button.textContent = '我的地图';
       button.href = '/cloud/#/maps';
     },
+    isSignedIn: () => signedIn,
     saveShortcut(){
       if (!online || cloud || signedIn) return false;
       LiveDotUI.showOnlineUnauth(button, false);
