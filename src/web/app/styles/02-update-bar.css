@@ -13,6 +13,7 @@
 #cloud-bar[data-state="conflict"],#cloud-bar[data-state="auth"]{border-color:color-mix(in srgb,var(--danger) 45%,var(--border))}
 #cloud-bar[data-state="offline"],#cloud-bar[data-state="error"]{border-color:color-mix(in srgb,var(--warn) 55%,var(--border))}
 #cloud-bar .msg{min-width:0;overflow-wrap:anywhere}
+#cloud-bar .retry-hint{color:var(--muted);font-size:11px;overflow-wrap:anywhere}
 #cloud-bar .acts{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;flex:none}
 #cloud-bar .btn{height:26px;padding:0 10px;border:1px solid var(--border);border-radius:7px;background:var(--bg);color:var(--fg);font:inherit;font-size:12px;cursor:pointer}
 #cloud-bar .btn:hover{background:var(--surface-hover)}

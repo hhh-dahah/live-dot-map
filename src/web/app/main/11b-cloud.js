@@ -5,6 +5,14 @@ const LiveDotCloud = (() => {
   const DRAFT_PREFIX = 'ldm-cloud-draft:v1:';
   const SAVE_DEBOUNCE_MS = 800;
   const KEEPALIVE_MAX_BYTES = 60 * 1024;
+  const REQUEST_TIMEOUT_MS = 30 * 1000;
+  const BOOT_TIMEOUT_MS = 65 * 1000;
+  const SLOW_BOOT_HINT_MS = 1500;
+  const RETRY_BASE_MS = 1000;
+  const RETRY_MAX_DELAY_MS = 30 * 1000;
+  const MAX_AUTO_RETRIES = 6;
+  const RETRY_AFTER_MAX_MS = 120 * 1000;
+  const MAX_UNACKED_HASHES = 8;
   const CLOUD_ID_PARAM = new URLSearchParams(location.search).get('cloud');
   const ENTRY_MAP_ID = typeof CLOUD_ID_PARAM === 'string' ? CLOUD_ID_PARAM.trim() : '';
 
@@ -22,15 +30,25 @@ const LiveDotCloud = (() => {
     halted: '',        // '' | 'conflict' | 'auth' | 'fatal'
     inFlight: false,
     saveTimer: 0,
+    retryTimer: 0,
+    retryAttempts: 0,
+    lastRetryStatus: 0,
+    nextRetryAt: 0,
+    retryHint: '',
     dirtySeq: 0,
     savedSeq: 0,
     lastSavedHash: '',
+    unackedHashes: new Set(),
+    draftFailed: false,
+    skipLeaveGuard: false,
     currentConflictDoc: null,
     listenersBound: false,
     barDismissedKey: '',
     barEl: null,
     modalEl: null,
     renameInFlight: false,
+    pendingRenameTitle: null,
+    renamePromise: null,
   };
 
   function safeNextPath(raw){
@@ -62,6 +80,22 @@ const LiveDotCloud = (() => {
 
   function goTo(url){
     location.assign(url);
+  }
+
+  function clearSaveTimer(){
+    if (state.saveTimer){
+      clearTimeout(state.saveTimer);
+      state.saveTimer = 0;
+    }
+  }
+
+  function clearRetryTimer(){
+    if (state.retryTimer){
+      clearTimeout(state.retryTimer);
+      state.retryTimer = 0;
+    }
+    state.nextRetryAt = 0;
+    state.retryHint = '';
   }
 
   function draftKeyFor(userId, mapId){
@@ -100,9 +134,17 @@ const LiveDotCloud = (() => {
     }
   }
 
+  function persistDraft(doc, override){
+    const ok = writeDraft(doc, override);
+    state.draftFailed = !ok;
+    if (!ok) state.barDismissedKey = '';
+    return ok;
+  }
+
   function clearDraft(userId = state.userId, mapId = state.mapId){
     if (!userId || !mapId) return;
     try{ localStorage.removeItem(draftKeyFor(userId, mapId)); }catch{}
+    if (userId === state.userId && mapId === state.mapId) state.draftFailed = false;
   }
 
   function clearCloudDrafts(userId){
@@ -117,6 +159,40 @@ const LiveDotCloud = (() => {
       return keys.length;
     }catch{
       return 0;
+    }
+  }
+
+  function draftStatusMessage(msg){
+    const text = String(msg || '');
+    if (!state.draftFailed) return text;
+    const sanitized = text
+      .replace(/当前改动已暂存在本机[。！]?/g, '')
+      .replace(/改动已暂存在本机[，。！]?/g, '')
+      .replace(/已暂存在本机[，。！]?/g, '')
+      .replace(/恢复后将自动重试[。！]?/g, '')
+      .trim();
+    const warning = '没能暂存，请不要关闭页面，建议立即导出当前地图备份。';
+    if (!sanitized) return warning;
+    if (sanitized.includes('没能暂存')) return sanitized;
+    return `${sanitized} ${warning}`;
+  }
+
+  function exportCurrentMapBackup(){
+    if (typeof exportMap === 'function'){
+      exportMap();
+      return;
+    }
+    toast('当前环境暂不支持导出，请不要关闭页面。');
+  }
+
+  function recordUnackedHash(hash){
+    if (!hash) return;
+    state.unackedHashes.delete(hash);
+    state.unackedHashes.add(hash);
+    while (state.unackedHashes.size > MAX_UNACKED_HASHES){
+      const oldest = state.unackedHashes.values().next().value;
+      if (oldest === undefined) break;
+      state.unackedHashes.delete(oldest);
     }
   }
 
@@ -151,36 +227,94 @@ const LiveDotCloud = (() => {
     return typeof code === 'string' ? code : '';
   }
 
+  function parseRetryAfterMs(raw){
+    if (typeof raw !== 'string') return null;
+    const val = raw.trim();
+    if (!val) return null;
+    if (/^\d+(?:\.\d+)?$/.test(val)){
+      const ms = Math.round(Number(val) * 1000);
+      if (Number.isFinite(ms) && ms >= 0) return Math.min(RETRY_AFTER_MAX_MS, ms);
+      return null;
+    }
+    const parsed = Date.parse(val);
+    if (Number.isFinite(parsed)){
+      return Math.max(0, Math.min(RETRY_AFTER_MAX_MS, parsed - Date.now()));
+    }
+    return null;
+  }
+
   async function apiFetch(path, options = {}){
     const method = (options.method || 'GET').toUpperCase();
     const headers = { Accept: 'application/json' };
     if (method !== 'GET') headers['X-LDM-Request'] = '1';
     let body;
-    if (options.body !== undefined){
+    if (options.rawBody !== undefined){
+      headers['Content-Type'] = 'application/json';
+      body = options.rawBody;
+    } else if (options.body !== undefined){
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(options.body);
     }
-    const resp = await fetch(path, {
-      method,
-      headers,
-      body,
-      credentials: 'same-origin',
-      cache: 'no-store',
-      keepalive: Boolean(options.keepalive),
-    });
-    let json = null;
-    if (resp.status !== 204){
-      const text = await resp.text().catch(() => '');
-      if (text){
-        try{ json = JSON.parse(text); }catch{ json = null; }
+
+    const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+      ? options.timeoutMs
+      : REQUEST_TIMEOUT_MS;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    let timedOut = false;
+    const timer = controller ? setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs) : 0;
+
+    try{
+      const resp = await fetch(path, {
+        method,
+        headers,
+        body,
+        credentials: 'same-origin',
+        cache: 'no-store',
+        keepalive: Boolean(options.keepalive),
+        signal: controller?.signal,
+      });
+      const retryAfterMs = parseRetryAfterMs(resp.headers?.get?.('Retry-After'));
+      let json = null;
+      let parseError = false;
+      if (resp.status !== 204){
+        const text = await resp.text().catch(() => {
+          parseError = true;
+          return '';
+        });
+        if (text){
+          try{ json = JSON.parse(text); }catch{ json = null; parseError = true; }
+        }
       }
+      return { ok: resp.ok, status: resp.status, body: json, retryAfterMs, parseError };
+    }catch(err){
+      if (timedOut){
+        const timeoutErr = new Error('请求超时');
+        timeoutErr.isTimeout = true;
+        throw timeoutErr;
+      }
+      throw err;
+    }finally{
+      if (timer) clearTimeout(timer);
     }
-    return { ok: resp.ok, status: resp.status, body: json };
+  }
+
+  function hasPendingChanges(){
+    return state.dirtySeq > state.savedSeq || state.status === 'offline' || state.status === 'error' || state.status === 'dirty';
   }
 
   function hasUnsavedChanges(){
-    if (!state.active) return false;
-    return state.dirtySeq > state.savedSeq || state.inFlight || state.saveTimer !== 0 || state.status === 'conflict' || state.status === 'auth' || state.status === 'offline' || state.status === 'error';
+    if (!state.active || state.skipLeaveGuard) return false;
+    return state.dirtySeq > state.savedSeq
+      || state.inFlight
+      || state.saveTimer !== 0
+      || state.retryTimer !== 0
+      || state.status === 'conflict'
+      || state.status === 'auth'
+      || state.status === 'offline'
+      || state.status === 'error';
   }
 
   function ensureStatusElements(){
@@ -208,7 +342,7 @@ const LiveDotCloud = (() => {
   }
 
   const STATUS_META = {
-    loading:  ['var(--warn)',    '读取中'],
+    loading:  ['var(--warn)',    '正在连接'],
     saved:    ['var(--success)', '已保存'],
     saving:   ['var(--warn)',    '保存中'],
     dirty:    ['var(--warn)',    '未保存'],
@@ -237,15 +371,49 @@ const LiveDotCloud = (() => {
     syncProjectPill();
   }
 
+  function goToLoginWithDraft(){
+    let doc;
+    try{
+      doc = safeSerializeCurrent();
+    }catch{
+      state.draftFailed = true;
+      state.barDismissedKey = '';
+      setCloudStatus('auth', '没能暂存，请不要关闭页面，建议立即导出当前地图备份后再重新登录。');
+      toast('没能暂存，请不要关闭页面');
+      return false;
+    }
+    const ok = persistDraft(doc);
+    if (!ok){
+      setCloudStatus('auth', '没能暂存，请不要关闭页面，建议立即导出当前地图备份后再重新登录。');
+      toast('没能暂存，请不要关闭页面');
+      return false;
+    }
+    clearSaveTimer();
+    clearRetryTimer();
+    state.skipLeaveGuard = true;
+    goTo(loginUrl());
+    return true;
+  }
+
+  function retrySaveNow({ allowFatal = false } = {}){
+    if (!state.active || state.skipLeaveGuard) return;
+    if (allowFatal && state.halted === 'fatal') state.halted = '';
+    if (state.halted) return;
+    clearRetryTimer();
+    state.retryAttempts = 0;
+    state.lastRetryStatus = 0;
+    state.barDismissedKey = '';
+    renderCloudBar();
+    void flushSaveNow();
+  }
+
   function onStatusDotClick(){
     if (state.status === 'auth'){
-      goTo(loginUrl());
+      goToLoginWithDraft();
       return;
     }
     if (state.status === 'offline' || state.status === 'error'){
-      state.barDismissedKey = '';
-      renderCloudBar();
-      void flushSaveNow();
+      retrySaveNow({ allowFatal: true });
       return;
     }
     if (state.status === 'conflict'){
@@ -272,12 +440,16 @@ const LiveDotCloud = (() => {
 
   function renderCloudBar(){
     const st = state.status;
-    if (st === 'saved' || st === 'saving' || st === 'dirty' || st === 'loading' || st === 'notfound'){
+    if (st === 'saved' || st === 'saving' || st === 'loading' || st === 'notfound'){
       removeCloudBar();
       return;
     }
-    const barKey = `${st}:${state.detail}`;
-    if ((st === 'offline' || st === 'error') && state.barDismissedKey === barKey){
+    if (st === 'dirty' && !state.draftFailed){
+      removeCloudBar();
+      return;
+    }
+    const barKey = `${st}:${state.detail}:${state.retryHint}:${state.draftFailed ? 1 : 0}`;
+    if ((st === 'offline' || st === 'error') && !state.draftFailed && state.barDismissedKey === barKey){
       removeCloudBar();
       return;
     }
@@ -298,23 +470,37 @@ const LiveDotCloud = (() => {
     actions.className = 'acts';
 
     if (st === 'conflict'){
-      msg.textContent = state.detail || '这张地图已在别处更新，自动保存已暂停。';
+      msg.textContent = draftStatusMessage(state.detail || '这张地图已在别处更新，自动保存已暂停。');
       actions.append(
         makeBarButton('载入云端最新版', 'btn', () => { void resolveLoadLatest(); }),
         makeBarButton('另存为新云端地图', 'btn primary', () => { void saveAsNewCloudMap(); }),
       );
+      if (state.draftFailed){
+        actions.append(makeBarButton('导出当前地图', 'btn', exportCurrentMapBackup));
+      }
     } else if (st === 'auth'){
-      msg.textContent = state.detail || '登录已过期，当前改动已暂存在本机。';
+      msg.textContent = draftStatusMessage(state.detail || (state.draftFailed ? '登录已过期。' : '登录已过期，当前改动已暂存在本机。'));
+      if (state.draftFailed){
+        actions.append(makeBarButton('导出当前地图', 'btn', exportCurrentMapBackup));
+      }
       actions.append(
-        makeBarButton('重新登录', 'btn primary', () => goTo(loginUrl())),
+        makeBarButton('重新登录', 'btn primary', () => { goToLoginWithDraft(); }),
+      );
+    } else if (st === 'dirty' && state.draftFailed){
+      msg.textContent = draftStatusMessage(state.detail || '改动尚未保存到云端。');
+      actions.append(
+        makeBarButton('导出当前地图', 'btn primary', exportCurrentMapBackup),
+        makeBarButton('立即重试', 'btn', () => { retrySaveNow({ allowFatal: true }); }),
       );
     } else if (st === 'offline' || st === 'error'){
-      msg.textContent = state.detail || '保存失败，改动已暂存在本机。';
+      msg.textContent = draftStatusMessage(state.detail || (state.draftFailed ? '保存失败。' : '保存失败，改动已暂存在本机。'));
       actions.append(
-        makeBarButton('重试', 'btn primary', () => {
-          if (state.halted === 'fatal') state.halted = '';
-          void flushSaveNow();
-        }),
+        makeBarButton('重试', 'btn primary', () => { retrySaveNow({ allowFatal: true }); }),
+      );
+      if (state.draftFailed){
+        actions.append(makeBarButton('导出当前地图', 'btn', exportCurrentMapBackup));
+      }
+      actions.append(
         makeBarButton('×', 'later', () => {
           state.barDismissedKey = barKey;
           removeCloudBar();
@@ -323,7 +509,14 @@ const LiveDotCloud = (() => {
       actions.lastChild.setAttribute('aria-label', '关闭提示');
       actions.lastChild.title = '关闭提示（状态灯仍会保留未保存提醒）';
     }
-    bar.append(msg, actions);
+    bar.append(msg);
+    if ((st === 'offline' || st === 'error') && state.retryHint){
+      const hint = document.createElement('span');
+      hint.className = 'retry-hint';
+      hint.textContent = state.retryHint;
+      bar.append(hint);
+    }
+    bar.append(actions);
   }
 
   function closeModal(){
@@ -388,65 +581,132 @@ const LiveDotCloud = (() => {
     return JSON.parse(JSON.stringify(doc));
   }
 
+  function scheduleAutoRetry({ status, retryAfterMs, baseMessage, baseStatus = 'error' }){
+    clearSaveTimer();
+    clearRetryTimer();
+    if (!state.active || state.halted || state.skipLeaveGuard) return;
+
+    if (state.retryAttempts >= MAX_AUTO_RETRIES){
+      state.lastRetryStatus = status || 0;
+      state.retryHint = `已自动重试 ${MAX_AUTO_RETRIES} 次仍未成功，请稍后手动重试`;
+      setCloudStatus(baseStatus, draftStatusMessage(baseMessage));
+      return;
+    }
+
+    const delayMs = status === 429 && Number.isFinite(retryAfterMs)
+      ? retryAfterMs
+      : Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_MS * (2 ** state.retryAttempts));
+    state.retryAttempts += 1;
+    state.lastRetryStatus = status || 0;
+    state.nextRetryAt = Date.now() + delayMs;
+    const secs = Math.max(1, Math.ceil(delayMs / 1000));
+    state.retryHint = status === 429
+      ? `将在 ${secs} 秒后按服务器要求自动重试`
+      : `将在 ${secs} 秒后自动重试`;
+
+    state.retryTimer = setTimeout(() => {
+      state.retryTimer = 0;
+      state.nextRetryAt = 0;
+      if (!state.active || state.halted || state.skipLeaveGuard || state.inFlight) return;
+      void flushSaveNow();
+    }, delayMs);
+
+    setCloudStatus(baseStatus, draftStatusMessage(baseMessage));
+  }
+
+  function tryImmediateResumeRetry(){
+    if (!state.active || state.skipLeaveGuard || state.halted || state.inFlight) return;
+    if (!hasPendingChanges()) return;
+    if (state.lastRetryStatus === 429 && state.nextRetryAt && Date.now() < state.nextRetryAt) return;
+    clearRetryTimer();
+    state.retryAttempts = 0;
+    state.lastRetryStatus = 0;
+    void flushSaveNow();
+  }
+
   function bindGlobalListeners(){
     if (state.listenersBound) return;
     state.listenersBound = true;
 
     window.addEventListener('online', () => {
-      if (!state.active || state.halted) return;
-      if (state.dirtySeq > state.savedSeq || state.status === 'offline' || state.status === 'error'){
-        void flushSaveNow();
-      }
+      tryImmediateResumeRetry();
     });
 
     const handleLeaveAttempt = () => {
-      if (!state.active) return;
-      if (state.dirtySeq <= state.savedSeq && !state.inFlight && state.saveTimer === 0) return;
-      if (state.halted === 'conflict' || state.halted === 'auth'){
-        try{ writeDraft(safeSerializeCurrent()); }catch{}
+      if (!state.active || state.skipLeaveGuard) return;
+      if (state.dirtySeq <= state.savedSeq && !state.inFlight && state.saveTimer === 0 && state.retryTimer === 0) return;
+
+      let doc;
+      try{
+        doc = snapshotDocOnly(safeSerializeCurrent());
+      }catch{
+        state.draftFailed = true;
+        state.barDismissedKey = '';
+        if (state.halted === 'conflict' || state.halted === 'auth'){
+          setCloudStatus(state.halted, '没能暂存，请不要关闭页面，建议立即导出当前地图备份。');
+        } else {
+          setCloudStatus('error', '没能暂存，请不要关闭页面，建议立即导出当前地图备份。');
+        }
         return;
       }
-      let doc;
-      try{ doc = safeSerializeCurrent(); }catch{ return; }
-      // 同步暂存，确保关闭或切后台不会丢改动
-      writeDraft(doc);
-      if (state.inFlight || !navigator.onLine) return;
-      const bodyObj = { baseVersion: state.version, document: doc };
-      const encoded = JSON.stringify(bodyObj);
-      if (new TextEncoder().encode(encoded).byteLength <= KEEPALIVE_MAX_BYTES){
-        const seqAtSend = state.dirtySeq;
-        state.saveTimer && clearTimeout(state.saveTimer);
-        state.saveTimer = 0;
-        fetch(`/api/maps/${encodeURIComponent(state.mapId)}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'X-LDM-Request': '1' },
-          body: encoded,
-          credentials: 'same-origin',
-          cache: 'no-store',
-          keepalive: true,
-        }).then(async resp => {
-          if (!resp.ok) return;
-          const json = await resp.json().catch(() => null);
-          if (Number.isInteger(json?.version)) state.version = json.version;
-          if (typeof json?.updatedAt === 'string') state.cloudUpdatedAt = json.updatedAt;
-          if (state.dirtySeq === seqAtSend){
-            state.savedSeq = seqAtSend;
-            state.lastSavedHash = semanticKey(doc);
-            clearDraft();
-            setCloudStatus('saved', `版本 ${state.version}`);
-          }
-        }).catch(() => {});
+
+      // 同步暂存，确保关闭或切后台不会丢改动；失败时如实标记
+      const draftOk = persistDraft(doc);
+      if (state.halted === 'conflict' || state.halted === 'auth' || state.halted === 'fatal'){
+        if (!draftOk){
+          setCloudStatus(state.status, draftStatusMessage(state.detail || '当前改动未能保存。'));
+        }
+        return;
       }
+      if (!draftOk){
+        setCloudStatus(state.status === 'saved' ? 'error' : state.status, draftStatusMessage(state.detail || '尚未保存到云端。'));
+      }
+      if (state.inFlight || !navigator.onLine) return;
+
+      const encoded = JSON.stringify({ baseVersion: state.version, document: doc });
+      const byteLength = new TextEncoder().encode(encoded).byteLength;
+      if (byteLength > KEEPALIVE_MAX_BYTES){
+        // 超过 keepalive 上限：不发 keepalive PUT，已写本机暂存，回到前台后立即重试
+        clearSaveTimer();
+        clearRetryTimer();
+        setCloudStatus(
+          draftOk ? 'dirty' : 'error',
+          draftOk
+            ? '内容较大，已暂存在本机，回到前台后将自动重试保存。'
+            : '内容较大且没能暂存，请不要关闭页面，建议立即导出当前地图备份。',
+        );
+        return;
+      }
+
+      // 走统一单飞保存入口，保证 keepalive 保存也占用 inFlight 并正确更新版本号与后续改动
+      void flushSaveNow({
+        keepalive: true,
+        preSerializedDoc: doc,
+        preEncodedBody: encoded,
+      });
     };
 
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') handleLeaveAttempt();
+      if (document.visibilityState === 'hidden'){
+        handleLeaveAttempt();
+      } else if (document.visibilityState === 'visible'){
+        tryImmediateResumeRetry();
+      }
     });
     window.addEventListener('pagehide', handleLeaveAttempt);
     window.addEventListener('beforeunload', ev => {
-      if (!state.active) return;
+      if (!state.active || state.skipLeaveGuard) return;
       if (hasUnsavedChanges()){
-        try{ writeDraft(safeSerializeCurrent()); }catch{}
+        try{
+          const ok = persistDraft(safeSerializeCurrent());
+          if (!ok){
+            setCloudStatus(state.status === 'saved' ? 'error' : state.status, draftStatusMessage(state.detail || '当前改动尚未保存。'));
+          }
+        }catch{
+          state.draftFailed = true;
+          state.barDismissedKey = '';
+          setCloudStatus(state.status === 'saved' ? 'error' : state.status, '没能暂存，请不要关闭页面，建议立即导出当前地图备份。');
+        }
         ev.preventDefault();
         ev.returnValue = '';
       }
@@ -454,44 +714,190 @@ const LiveDotCloud = (() => {
   }
 
   function scheduleSave(){
-    if (!state.active) return;
+    if (!state.active || state.skipLeaveGuard) return;
     if (state.halted === 'conflict'){
       state.dirtySeq += 1;
-      try{ writeDraft(safeSerializeCurrent()); }catch{}
-      setCloudStatus('conflict', state.detail || '这张地图已在别处更新，自动保存已暂停。');
+      try{ persistDraft(safeSerializeCurrent()); }catch{ state.draftFailed = true; state.barDismissedKey = ''; }
+      setCloudStatus('conflict', draftStatusMessage(state.detail || '这张地图已在别处更新，自动保存已暂停。'));
       return;
     }
     if (state.halted === 'auth'){
       state.dirtySeq += 1;
-      try{ writeDraft(safeSerializeCurrent()); }catch{}
-      setCloudStatus('auth', state.detail || '登录已过期，当前改动已暂存在本机。');
+      try{ persistDraft(safeSerializeCurrent()); }catch{ state.draftFailed = true; state.barDismissedKey = ''; }
+      setCloudStatus('auth', draftStatusMessage(state.detail || '登录已过期，当前改动已暂存在本机。'));
+      return;
+    }
+    if (state.halted === 'fatal'){
+      state.dirtySeq += 1;
+      try{ persistDraft(safeSerializeCurrent()); }catch{ state.draftFailed = true; state.barDismissedKey = ''; }
+      setCloudStatus('error', draftStatusMessage(state.detail || '保存失败，请点击重试或导出备份。'));
       return;
     }
     state.dirtySeq += 1;
-    clearTimeout(state.saveTimer);
-    state.saveTimer = setTimeout(() => {
-      state.saveTimer = 0;
-      void flushSaveNow();
-    }, SAVE_DEBOUNCE_MS);
+    // 用户重新编辑时清掉退避重试计时器并重置计数，按防抖立即再试一次
+    if (state.retryTimer && !(state.lastRetryStatus === 429 && state.nextRetryAt && Date.now() < state.nextRetryAt)){
+      clearRetryTimer();
+      state.retryAttempts = 0;
+      state.lastRetryStatus = 0;
+    }
+    clearSaveTimer();
+    if (!(state.lastRetryStatus === 429 && state.nextRetryAt && Date.now() < state.nextRetryAt)){
+      state.saveTimer = setTimeout(() => {
+        state.saveTimer = 0;
+        void flushSaveNow();
+      }, SAVE_DEBOUNCE_MS);
+    }
     if (!state.inFlight) setCloudStatus('dirty', '等待自动保存');
   }
 
-  async function flushSaveNow(){
-    if (!state.active) return;
-    if (state.halted === 'conflict' || state.halted === 'auth') return;
+  function applySavedSuccess({ doc, docHash, seq, nextVersion, nextUpdatedAt }){
+    state.version = nextVersion;
+    if (typeof nextUpdatedAt === 'string' && nextUpdatedAt) state.cloudUpdatedAt = nextUpdatedAt;
+    if (IO.sourceDocument && typeof IO.sourceDocument === 'object'){
+      IO.sourceDocument = snapshotDocOnly(doc);
+      IO.sourceVersion = doc.version;
+    }
+    state.savedSeq = Math.max(state.savedSeq, seq);
+    state.lastSavedHash = docHash;
+    if (docHash) state.unackedHashes.delete(docHash);
+    state.halted = '';
+    state.barDismissedKey = '';
+    state.retryAttempts = 0;
+    state.lastRetryStatus = 0;
+    clearRetryTimer();
+  }
+
+  async function reconcileConflict({ doc, docHash, seq, baseVersion, conflictRes }){
+    let getRes;
+    try{
+      getRes = await apiFetch(`/api/maps/${encodeURIComponent(state.mapId)}`);
+    }catch(err){
+      if (state.skipLeaveGuard){ state.inFlight = false; return; }
+      const draftOk = persistDraft(doc, { baseVersion });
+      state.inFlight = false;
+      const reason = err?.isTimeout
+        ? '核对云端版本超时'
+        : '核对云端版本时网络异常';
+      scheduleAutoRetry({
+        status: 0,
+        baseStatus: err?.isTimeout ? 'error' : 'offline',
+        baseMessage: `${reason}，${draftOk ? '改动已暂存在本机' : '没能暂存，请不要关闭页面'}`,
+      });
+      return;
+    }
+
+    if (state.skipLeaveGuard){ state.inFlight = false; return; }
+
+    if (getRes.status === 401){
+      const draftOk = persistDraft(doc, { baseVersion });
+      state.halted = 'auth';
+      state.inFlight = false;
+      clearRetryTimer();
+      setCloudStatus('auth', draftOk ? '登录已过期，当前改动已暂存在本机。' : '登录已过期，没能暂存，请不要关闭页面，建议立即导出当前地图备份。');
+      return;
+    }
+
+    if (getRes.status === 404){
+      const draftOk = persistDraft(doc, { baseVersion });
+      state.halted = 'fatal';
+      state.inFlight = false;
+      clearRetryTimer();
+      setCloudStatus('error', draftStatusMessage(extractErrorMessage(getRes.body, `云端地图不存在或无权访问，${draftOk ? '改动已暂存在本机。' : ''}`)));
+      return;
+    }
+
+    if (!getRes.ok || !getRes.body?.document || typeof getRes.body.document !== 'object'){
+      const draftOk = persistDraft(doc, { baseVersion });
+      state.inFlight = false;
+      const nonRetryable = getRes.status === 400 || getRes.status === 403 || getRes.status === 413;
+      const baseMsg = extractErrorMessage(
+        getRes.body,
+        `核对云端版本失败（${getRes.status || '异常'}），${draftOk ? '改动已暂存在本机。' : '没能暂存，请不要关闭页面。'}`,
+      );
+      if (nonRetryable){
+        state.halted = 'fatal';
+        clearRetryTimer();
+        setCloudStatus('error', draftStatusMessage(baseMsg));
+        return;
+      }
+      scheduleAutoRetry({
+        status: getRes.status,
+        retryAfterMs: getRes.retryAfterMs,
+        baseStatus: 'error',
+        baseMessage: baseMsg,
+      });
+      return;
+    }
+
+    const cloudVersion = Number.isInteger(getRes.body.version)
+      ? getRes.body.version
+      : (Number(getRes.body.version) || baseVersion);
+    const cloudUpdatedAt = typeof getRes.body.updatedAt === 'string' ? getRes.body.updatedAt : state.cloudUpdatedAt;
+    const cloudHash = semanticKey(getRes.body.document);
+    const matchesCurrent = Boolean(cloudHash) && cloudHash === docHash;
+    const matchesUnacked = Boolean(cloudHash) && state.unackedHashes.has(cloudHash);
+
+    if (matchesCurrent || matchesUnacked){
+      if (matchesCurrent){
+        applySavedSuccess({
+          doc,
+          docHash,
+          seq,
+          nextVersion: cloudVersion,
+          nextUpdatedAt: cloudUpdatedAt,
+        });
+        state.inFlight = false;
+        if (state.dirtySeq > state.savedSeq){
+          void flushSaveNow();
+          return;
+        }
+        state.unackedHashes.clear();
+        clearDraft();
+        setCloudStatus('saved', `已保存 · 版本 ${state.version}`);
+        return;
+      }
+      // 云端已经是自己上一次发出的改动，采用云端版本号，继续保存剩余本地改动
+      state.version = cloudVersion;
+      if (cloudUpdatedAt) state.cloudUpdatedAt = cloudUpdatedAt;
+      state.unackedHashes.delete(cloudHash);
+      state.halted = '';
+      state.barDismissedKey = '';
+      state.retryAttempts = 0;
+      state.lastRetryStatus = 0;
+      clearRetryTimer();
+      state.inFlight = false;
+      void flushSaveNow();
+      return;
+    }
+
+    // 内容确实不同 -> 真正的冲突
+    const draftOk = persistDraft(doc, { baseVersion });
+    state.halted = 'conflict';
+    state.currentConflictDoc = doc;
+    state.inFlight = false;
+    clearRetryTimer();
+    const curVer = Number.isInteger(cloudVersion) ? `（云端版本 ${cloudVersion}，当前基准 ${baseVersion}）` : '';
+    const conflictBase = `${extractErrorMessage(conflictRes.body, '这张地图已在别处更新，自动保存已暂停')}${curVer}`;
+    setCloudStatus('conflict', draftOk ? conflictBase : draftStatusMessage(conflictBase));
+  }
+
+  async function flushSaveNow(options = {}){
+    if (!state.active || state.skipLeaveGuard) return;
+    if (state.halted === 'conflict' || state.halted === 'auth' || state.halted === 'fatal') return;
     if (state.inFlight) return;
 
-    clearTimeout(state.saveTimer);
-    state.saveTimer = 0;
+    clearSaveTimer();
+    clearRetryTimer();
 
     let doc;
     try{
-      doc = snapshotDocOnly(safeSerializeCurrent());
+      doc = options.preSerializedDoc || snapshotDocOnly(safeSerializeCurrent());
     }catch(err){
       setCloudStatus('error', err?.message || '地图序列化失败，未保存');
       return;
     }
 
+    const docHash = semanticKey(doc);
     const seq = state.dirtySeq;
     const baseVersion = state.version;
     state.inFlight = true;
@@ -500,22 +906,25 @@ const LiveDotCloud = (() => {
     try{
       const res = await apiFetch(`/api/maps/${encodeURIComponent(state.mapId)}`, {
         method: 'PUT',
-        body: { baseVersion, document: doc },
+        rawBody: options.preEncodedBody,
+        body: options.preEncodedBody === undefined ? { baseVersion, document: doc } : undefined,
+        keepalive: Boolean(options.keepalive),
       });
+
+      if (state.skipLeaveGuard){
+        state.inFlight = false;
+        return;
+      }
 
       if (res.ok){
         const nextVersion = Number.isInteger(res.body?.version) ? res.body.version : baseVersion + 1;
-        state.version = nextVersion;
-        if (typeof res.body?.updatedAt === 'string') state.cloudUpdatedAt = res.body.updatedAt;
-        // 同步 sourceDocument 里的版本字段，避免下次序列化旧 revision 混乱
-        if (IO.sourceDocument && typeof IO.sourceDocument === 'object'){
-          IO.sourceDocument = snapshotDocOnly(doc);
-          IO.sourceVersion = doc.version;
-        }
-        state.savedSeq = Math.max(state.savedSeq, seq);
-        state.lastSavedHash = semanticKey(doc);
-        state.halted = '';
-        state.barDismissedKey = '';
+        applySavedSuccess({
+          doc,
+          docHash,
+          seq,
+          nextVersion,
+          nextUpdatedAt: res.body?.updatedAt,
+        });
 
         // 保存期间又有改动：释放单飞后立即用新版本号再存一次
         if (state.dirtySeq > state.savedSeq){
@@ -523,6 +932,7 @@ const LiveDotCloud = (() => {
           void flushSaveNow();
           return;
         }
+        state.unackedHashes.clear();
         clearDraft();
         state.inFlight = false;
         setCloudStatus('saved', `已保存 · 版本 ${state.version}`);
@@ -530,43 +940,69 @@ const LiveDotCloud = (() => {
       }
 
       if (res.status === 401){
-        writeDraft(doc, { baseVersion });
+        const draftOk = persistDraft(doc, { baseVersion });
         state.halted = 'auth';
         state.inFlight = false;
-        setCloudStatus('auth', extractErrorMessage(res.body, '登录已过期，当前改动已暂存在本机。'));
+        clearRetryTimer();
+        setCloudStatus('auth', extractErrorMessage(res.body, draftOk ? '登录已过期，当前改动已暂存在本机。' : '登录已过期，没能暂存，请不要关闭页面，建议立即导出当前地图备份。'));
         return;
       }
 
       if (res.status === 409 && extractErrorCode(res.body) === 'VERSION_CONFLICT'){
-        writeDraft(doc, { baseVersion });
-        state.halted = 'conflict';
-        state.currentConflictDoc = doc;
-        state.inFlight = false;
-        const curVer = Number.isInteger(res.body?.currentVersion) ? `（云端版本 ${res.body.currentVersion}，当前基准 ${baseVersion}）` : '';
-        setCloudStatus('conflict', `${extractErrorMessage(res.body, '这张地图已在别处更新，自动保存已暂停')}${curVer}`);
+        await reconcileConflict({ doc, docHash, seq, baseVersion, conflictRes: res });
         return;
       }
 
-      if (res.status === 404){
-        writeDraft(doc, { baseVersion });
+      const draftOk = persistDraft(doc, { baseVersion });
+
+      // 400 / 403 / 404 / 413 / 其他非 429 的 4xx：不自动重试
+      if (res.status === 400 || res.status === 403 || res.status === 404 || res.status === 413 || (res.status >= 400 && res.status < 500 && res.status !== 429)){
         state.halted = 'fatal';
         state.inFlight = false;
-        setCloudStatus('error', extractErrorMessage(res.body, '云端地图不存在或无权访问，改动已暂存在本机。'));
+        clearRetryTimer();
+        const defaultMsg = res.status === 404
+          ? '云端地图不存在或无权访问'
+          : `保存被拒绝（${res.status}）`;
+        const suffix = draftOk ? '，改动已暂存在本机。' : '。';
+        setCloudStatus('error', draftStatusMessage(extractErrorMessage(res.body, `${defaultMsg}${suffix}`)));
         return;
       }
 
-      // 413 / 400 / 5xx / 502 等
-      writeDraft(doc, { baseVersion });
-      if (res.status === 413 || res.status === 400) state.halted = 'fatal';
+      // 5xx（含 502/504/503）：结果不确定，记录到 unackedHashes，供下次 409 核对
+      if (res.status >= 500){
+        recordUnackedHash(docHash);
+      }
+
       state.inFlight = false;
-      const fallbackMsg = res.status >= 500
-        ? `服务器暂时异常（${res.status}），改动已暂存在本机。`
-        : `保存被拒绝（${res.status}），改动已暂存在本机。`;
-      setCloudStatus('error', extractErrorMessage(res.body, fallbackMsg));
-    }catch{
-      writeDraft(doc, { baseVersion });
+      const fallbackMsg = res.status === 429
+        ? '请求过于频繁，稍后将自动重试。'
+        : (res.status >= 500
+          ? `服务器暂时异常（${res.status}）${draftOk ? '，改动已暂存在本机' : ''}`
+          : `保存暂时失败（${res.status}）${draftOk ? '，改动已暂存在本机' : ''}`);
+      scheduleAutoRetry({
+        status: res.status,
+        retryAfterMs: res.retryAfterMs,
+        baseStatus: 'error',
+        baseMessage: extractErrorMessage(res.body, fallbackMsg),
+      });
+    }catch(err){
+      if (state.skipLeaveGuard){
+        state.inFlight = false;
+        return;
+      }
+      // 网络断开或超时：服务端可能已经写入，记录 hash 以便下次 409 自动核对
+      recordUnackedHash(docHash);
+      const draftOk = persistDraft(doc, { baseVersion });
       state.inFlight = false;
-      setCloudStatus('offline', '网络异常，改动已暂存在本机，恢复后将自动重试。');
+      const isTimeout = Boolean(err?.isTimeout);
+      const baseMessage = isTimeout
+        ? `保存请求超时${draftOk ? '，改动已暂存在本机' : ''}`
+        : `网络异常${draftOk ? '，改动已暂存在本机' : ''}`;
+      scheduleAutoRetry({
+        status: 0,
+        baseStatus: isTimeout ? 'error' : 'offline',
+        baseMessage,
+      });
     }
   }
 
@@ -595,8 +1031,11 @@ const LiveDotCloud = (() => {
       state.halted = '';
       state.currentConflictDoc = null;
       state.barDismissedKey = '';
-      clearTimeout(state.saveTimer);
-      state.saveTimer = 0;
+      state.retryAttempts = 0;
+      state.lastRetryStatus = 0;
+      state.unackedHashes.clear();
+      clearSaveTimer();
+      clearRetryTimer();
       clearDraft();
       applyCloudDocument(res.body.document, res.body.title);
       state.dirtySeq = 0;
@@ -628,21 +1067,30 @@ const LiveDotCloud = (() => {
         body: { title: newTitle, document: doc },
       });
       if (res.status === 401){
-        setCloudStatus('auth', '登录已过期，请重新登录后再另存为新地图。');
+        const draftOk = persistDraft(doc);
+        setCloudStatus('auth', draftOk ? '登录已过期，请重新登录后再另存为新地图。' : '登录已过期，没能暂存，请不要关闭页面，建议立即导出当前地图备份。');
         return;
       }
       if (!res.ok || !res.body?.id){
         const fallback = res.status === 409 ? '云端地图数量已达上限，请先删除不需要的地图。' : '另存为新地图失败，请稍后重试。';
         const msg = extractErrorMessage(res.body, fallback);
-        setCloudStatus(state.status, msg);
+        // 另存失败：保持原有冲突状态和本机暂存
         toast(msg);
         return;
       }
-      // 另存成功后清掉原地图暂存，切到新云端地图
+      // 另存成功：先清计时器与旧暂存，放行离开守卫，直接进入新地图
+      clearSaveTimer();
+      clearRetryTimer();
+      state.retryAttempts = 0;
+      state.lastRetryStatus = 0;
+      state.unackedHashes.clear();
       clearDraft();
       state.dirtySeq = 0;
       state.savedSeq = 0;
       state.halted = '';
+      state.currentConflictDoc = null;
+      state.skipLeaveGuard = true;
+      state.status = 'saved';
       toast('已另存为新云端地图');
       goTo(`/app.html?cloud=${encodeURIComponent(res.body.id)}`);
     }catch{
@@ -650,38 +1098,58 @@ const LiveDotCloud = (() => {
     }
   }
 
-  async function rename(newTitle){
-    if (!state.active || !state.mapId) return;
+  function rename(newTitle){
+    if (!state.active || !state.mapId) return Promise.resolve();
     const trimmed = String(newTitle || '').trim().slice(0, 80);
-    if (!trimmed) return;
+    if (!trimmed) return Promise.resolve();
     state.title = trimmed;
-    if (state.renameInFlight) return;
+    state.pendingRenameTitle = trimmed;
+    if (state.renameInFlight) return state.renamePromise || Promise.resolve();
+
     state.renameInFlight = true;
-    try{
-      const res = await apiFetch(`/api/maps/${encodeURIComponent(state.mapId)}`, {
-        method: 'PATCH',
-        body: { title: trimmed },
-      });
-      if (res.status === 401){
-        state.halted = 'auth';
-        setCloudStatus('auth', '登录已过期，标题修改尚未同步到列表。');
-        return;
+    const loop = (async () => {
+      try{
+        while (state.pendingRenameTitle !== null){
+          const targetTitle = state.pendingRenameTitle;
+          state.pendingRenameTitle = null;
+          let res;
+          try{
+            res = await apiFetch(`/api/maps/${encodeURIComponent(state.mapId)}`, {
+              method: 'PATCH',
+              body: { title: targetTitle },
+            });
+          }catch{
+            toast('网络异常，标题修改将在恢复后重试保存。');
+            if (state.pendingRenameTitle === null) break;
+            continue;
+          }
+          if (res.status === 401){
+            try{ persistDraft(safeSerializeCurrent()); }catch{ state.draftFailed = true; state.barDismissedKey = ''; }
+            state.halted = 'auth';
+            setCloudStatus('auth', draftStatusMessage('登录已过期，标题修改尚未同步到列表。'));
+            state.pendingRenameTitle = null;
+            break;
+          }
+          if (!res.ok){
+            toast(extractErrorMessage(res.body, '重命名同步失败，请稍后重试。'));
+            if (state.pendingRenameTitle === null) break;
+            continue;
+          }
+          if (typeof res.body?.updatedAt === 'string') state.cloudUpdatedAt = res.body.updatedAt;
+          // 只在没有更新的改名排队时才回写 UI，避免旧响应覆盖新标题
+          if (state.pendingRenameTitle === null && typeof res.body?.title === 'string'){
+            state.title = res.body.title;
+            S.name = res.body.title;
+            applyName();
+          }
+        }
+      }finally{
+        state.renameInFlight = false;
+        state.renamePromise = null;
       }
-      if (!res.ok){
-        toast(extractErrorMessage(res.body, '重命名同步失败，请稍后重试。'));
-        return;
-      }
-      if (typeof res.body?.title === 'string'){
-        state.title = res.body.title;
-        S.name = res.body.title;
-        applyName();
-      }
-      if (typeof res.body?.updatedAt === 'string') state.cloudUpdatedAt = res.body.updatedAt;
-    }catch{
-      toast('网络异常，标题修改将在恢复后重试保存。');
-    }finally{
-      state.renameInFlight = false;
-    }
+    })();
+    state.renamePromise = loop;
+    return loop;
   }
 
   function promptDraftRestore(draft, cloudDoc, cloudTitle, cloudVersion){
@@ -716,18 +1184,40 @@ const LiveDotCloud = (() => {
   async function boot(){
     if (!state.entry) return;
     bindGlobalListeners();
-    setCloudStatus('loading', '正在验证登录状态…');
+    setCloudStatus('loading', '正在连接服务器，验证登录状态…');
     syncProjectPill();
+
+    let slowHintShown = false;
+    const slowTimer = setTimeout(() => {
+      slowHintShown = true;
+      setCloudStatus('loading', '正在连接服务器，首次唤醒可能较慢，请稍候…');
+      showStateOverlay({
+        title: '正在连接服务器',
+        body: '首次唤醒后端可能较慢，正在读取你的云端地图，请稍候…',
+        actions: [
+          { label: '返回云端地图', onClick: () => goTo(CLOUD_URL_MAPS) },
+        ],
+      });
+    }, SLOW_BOOT_HINT_MS);
+
+    const stopSlowHint = () => {
+      clearTimeout(slowTimer);
+      if (slowHintShown){
+        slowHintShown = false;
+        closeModal();
+      }
+    };
 
     // 1. 检查登录状态
     let meRes;
     try{
-      meRes = await apiFetch('/api/auth/me');
-    }catch{
-      setCloudStatus('offline', '无法连接服务器，请检查网络后重试。');
+      meRes = await apiFetch('/api/auth/me', { timeoutMs: BOOT_TIMEOUT_MS });
+    }catch(err){
+      stopSlowHint();
+      setCloudStatus('offline', err?.isTimeout ? '连接服务器超时，请检查网络或稍后重试。' : '无法连接服务器，请检查网络后重试。');
       showStateOverlay({
         title: '无法连接服务器',
-        body: '暂时无法验证登录状态，请检查网络后重试。',
+        body: err?.isTimeout ? '连接服务器超时，后端可能仍在启动中，请稍后重试。' : '暂时无法验证登录状态，请检查网络后重试。',
         actions: [
           { label: '返回云端地图', onClick: () => goTo(CLOUD_URL_MAPS) },
           { label: '重试', primary: true, onClick: () => { void boot(); } },
@@ -737,10 +1227,12 @@ const LiveDotCloud = (() => {
     }
 
     if (meRes.status === 401){
+      stopSlowHint();
       goTo(loginUrl());
       return;
     }
     if (!meRes.ok || !meRes.body?.id){
+      stopSlowHint();
       setCloudStatus('error', extractErrorMessage(meRes.body, '无法验证登录状态。'));
       showStateOverlay({
         title: '登录状态检查失败',
@@ -757,15 +1249,16 @@ const LiveDotCloud = (() => {
     state.username = String(meRes.body.username || '');
 
     // 2. 读取云端地图
-    setCloudStatus('loading', '正在读取云端地图…');
+    setCloudStatus('loading', slowHintShown ? '正在连接服务器，首次唤醒可能较慢，请稍候…' : '正在连接服务器，读取云端地图…');
     let mapRes;
     try{
-      mapRes = await apiFetch(`/api/maps/${encodeURIComponent(state.mapId)}`);
-    }catch{
-      setCloudStatus('offline', '网络异常，无法读取云端地图。');
+      mapRes = await apiFetch(`/api/maps/${encodeURIComponent(state.mapId)}`, { timeoutMs: BOOT_TIMEOUT_MS });
+    }catch(err){
+      stopSlowHint();
+      setCloudStatus('offline', err?.isTimeout ? '读取云端地图超时，请稍后重试。' : '网络异常，无法读取云端地图。');
       showStateOverlay({
         title: '读取地图失败',
-        body: '网络异常，无法读取云端地图，请重试。',
+        body: err?.isTimeout ? '读取云端地图超时，后端可能仍在启动中，请重试。' : '网络异常，无法读取云端地图，请重试。',
         actions: [
           { label: '返回云端地图', onClick: () => goTo(CLOUD_URL_MAPS) },
           { label: '重试', primary: true, onClick: () => { void boot(); } },
@@ -773,6 +1266,8 @@ const LiveDotCloud = (() => {
       });
       return;
     }
+
+    stopSlowHint();
 
     if (mapRes.status === 401){
       goTo(loginUrl());
@@ -814,6 +1309,13 @@ const LiveDotCloud = (() => {
     state.version = cloudVersion;
     state.cloudUpdatedAt = cloudUpdatedAt;
     state.halted = '';
+    state.skipLeaveGuard = false;
+    state.draftFailed = false;
+    state.retryAttempts = 0;
+    state.lastRetryStatus = 0;
+    state.unackedHashes.clear();
+    clearSaveTimer();
+    clearRetryTimer();
     state.dirtySeq = 0;
     state.savedSeq = 0;
     state.lastSavedHash = semanticKey(cloudDoc);
@@ -899,6 +1401,7 @@ const LiveDotCloud = (() => {
     get mapId(){ return state.mapId; },
     get title(){ return state.title; },
     get version(){ return state.version; },
+    get draftFailed(){ return state.draftFailed; },
     mapsUrl: CLOUD_URL_MAPS,
     isCloudEntry: () => state.entry,
     safeNextPath,
