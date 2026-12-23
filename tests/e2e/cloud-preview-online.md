@@ -4,10 +4,10 @@
 
 ## 常规验收
 
-在 `D:\ldm-local\integration\p0` 根目录执行（替换示例 origin）：
+在发布工位根目录执行（替换示例 origin）：
 
 ```powershell
-Set-Location 'D:\ldm-local\integration\p0'
+Set-Location 'D:\ldm-local\integration\live-dot-map'
 $env:LDM_ONLINE_ORIGIN = 'https://preview.example.invalid'
 $env:LDM_ONLINE_ACK = 'isolated-test-account-writes'
 Remove-Item Env:LDM_ONLINE_MODE, Env:LDM_ONLINE_WIDTH, Env:LDM_ONLINE_PREVIEW_URL, Env:LDM_ONLINE_SCENARIO -ErrorAction SilentlyContinue
@@ -22,7 +22,9 @@ node tests/e2e/cloud-preview-online.mjs
 定位问题时可设置 `LDM_ONLINE_SCENARIO`，在认证和清理之外只跑一个场景（如 `editor-and-persistence` 或 `large-document`）。全量验收前移除此变量。
 
 脚本经由 UI 注册随机账号、登出及验证错误密码/重新登录；操作画布新增、改名、连线、拖动和添加标注，
-并以刷新及独立登录会话核实保存。还会用独立测试地图检查列表改名/打开/删除、游客跳转和非所属账号拒绝；
+并以刷新及独立登录会话核实保存。随后检查删除、列表新建/改名后的即时刷新，以及独立登录后删除结果；
+核对跨账号读取、保存、改名和删除均被拒绝，原图不变；用受 Service Worker 控制的页面检查已登录 API 不从缓存读取。
+还会检查首页入口与视频、新手引导、匿名注册自动存图，以及使用另一份本地草稿验证同标签换号隔离。
 两个独立会话从相同云端版本起步，先保存胜出编辑，再验证另一会话的 409 和本地草稿在关闭重开后仍存在，
 最后从第三个独立会话检查云端没有被败方覆盖。离线场景在 Chrome context 层切断网络，
 观察真实 PUT 网络失败、离线提示与恢复网络后的自动保存，再用独立登录会话读取验证。
@@ -30,7 +32,8 @@ node tests/e2e/cloud-preview-online.mjs
 
 热态记录登录、保存、打开；约 1 MiB 的有效地图从文件选择器导入，修改后经真实 PUT 写入，再经真实 GET
 读回，核对字节数、填充字段和标注，不把请求或响应正文写入报告。每个尺寸使用独立账号；
-场景用独立浏览器状态和测试地图，失败后继续尝试其余场景。常规模式尽力经界面清理本次主测试账号名下的地图，
+场景用独立浏览器状态和测试地图，失败后继续尝试其余场景。脚本清理匿名自动保存的测试图，
+并尽力经界面清理本次主测试账号名下的地图，
 不会删除账号。隔离检查使用的另一账号和冷态测试账号不创建地图。账号会留在测试环境；
 失败、强制退出或断电可能留下测试地图。需要彻底清理时，由环境维护者按自己的测试环境保留策略处理。
 
@@ -55,8 +58,7 @@ finally { Remove-Item Env:LDM_ONLINE_PREVIEW_URL; Remove-Variable secret }
 
 先和部署/验收人员约定独占同一后端，暂停其它验收、保活、自动探测和人工访问，直到此模式结束；
 如果无法控制入口之外的流量，只能按“等待后首登”解读，不能断言后端真的休眠。
-需要测冷态时应先运行该模式，再运行常规验收。先执行常规命令里的 origin 和写入确认设置，
-但不要先执行常规验收的 `node` 命令，然后运行：
+先完成发布所需的常规验收，再安排独占等待窗口。保留常规命令里的 origin 和写入确认设置，然后运行：
 
 ```powershell
 $env:LDM_ONLINE_MODE = 'cold'
@@ -80,8 +82,9 @@ finally { Remove-Item Env:LDM_ONLINE_MODE, Env:LDM_ONLINE_EXCLUSIVE }
 `requestToHeadersMs` / `requestToEndMs` 为 Chrome 请求自身计时（不可用时可能为 `-1`）。
 保存的动作时间包含编辑和 UI 防抖，不能视为后端耗时。可重定向标准输出保留原始记录。
 
-非私有环境可设置 `LDM_ONLINE_SCREENSHOTS` 为绝对目录；仅在确认当前为该随机账号的测试地图时保存
-画布证据，不拍认证页、地图列表或失败页，并遮挡输入框。省略该变量则不写截图。
+非私有环境可设置 `LDM_ONLINE_SCREENSHOTS` 为绝对目录。截图带 `online-` 前缀；
+仅拍首页、匿名画布或该随机账号的测试地图，不拍认证页、地图列表或失败页；云端画布截图遮挡输入框。
+省略该变量则不写截图。
 
 ```powershell
 node --check tests/e2e/cloud-preview-online.mjs

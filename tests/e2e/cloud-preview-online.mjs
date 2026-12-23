@@ -60,7 +60,8 @@ function configuration(env) {
   const selected = env.LDM_ONLINE_SCENARIO;
   check(!selected || mode === 'walkthrough' && [
     'editor-and-persistence', 'map-list', 'account-isolation', 'version-conflict',
-    'offline-recovery', 'warm-operations', 'large-document',
+    'offline-recovery', 'warm-operations', 'large-document', 'landing-and-drafts',
+    'same-tab-account-switch', 'api-cache',
   ].includes(selected), 'invalid-scenario');
   const widths = env.LDM_ONLINE_WIDTH ? [Number(env.LDM_ONLINE_WIDTH)]
     : mode === 'cold' ? [1440] : [1440, 390];
@@ -126,7 +127,11 @@ function suite(browser, config, width) {
       const request = response.request();
       const url = new URL(response.url());
       const status = response.status();
-      if (url.origin !== origin || !url.pathname.startsWith('/api/') || status < 400) return;
+      if (url.origin !== origin || status < 400) return;
+      if (!url.pathname.startsWith('/api/')) {
+        if (['image', 'media', 'script', 'stylesheet'].includes(request.resourceType())) current.unexpectedHttp.push(status);
+        return;
+      }
       const index = current.expected.findIndex(e => e.page === p && e.status === status
         && requestMatches(request, e.method, e.path));
       if (index >= 0) {
@@ -201,7 +206,7 @@ function suite(browser, config, width) {
     check(await p.locator('.user-chip .uname').textContent() === a.username, 'wrong-account');
   }
 
-  async function auth(p, kind, a, wrong = false, watchUiError = false) {
+  async function auth(p, kind, a, wrong = false, watchUiError = false, canvas = false) {
     sameOrigin(p);
     await p.locator(`#${kind}-username`).fill(a.username);
     await p.locator(`#${kind}-password`).fill(wrong ? `${a.password}x` : a.password);
@@ -209,6 +214,13 @@ function suite(browser, config, width) {
     const measured = await observe(p, 'POST', authPath(kind),
       () => hit(p.locator('.auth-form button[type=submit]')), wrong ? 401 : kind === 'register' ? 201 : 200);
     if (kind === 'register') a.registered = true;
+    if (!wrong) {
+      const cookies = await measured.response.headerValues('set-cookie');
+      check(cookies.length === 1 && /^ldm_session=/.test(cookies[0]) &&
+        /;\s*HttpOnly\b/i.test(cookies[0]) && /;\s*Secure\b/i.test(cookies[0]) &&
+        /;\s*SameSite=Lax\b/i.test(cookies[0]) && /;\s*Path=\/(?:;|$)/i.test(cookies[0]),
+      'invalid-session-cookie');
+    }
     if (wrong) await visible(p.getByRole('alert').filter({ hasText: '用户名或密码错误' }));
     else if (watchUiError) await Promise.race([
       identity(p, a),
@@ -216,7 +228,7 @@ function suite(browser, config, width) {
         throw new CheckFailure('login-ui-error');
       }),
     ]);
-    else await identity(p, a);
+    else if (!canvas) await identity(p, a);
     return measured;
   }
 
@@ -282,6 +294,25 @@ function suite(browser, config, width) {
     await target.waitFor({ state: 'detached' });
   }
 
+  async function freshList(p, a, action) {
+    const { response } = await observe(p, 'GET', mapsPath, action);
+    check(/\bno-store\b/i.test(response.headers()['cache-control'] ?? ''), 'list-missing-no-store');
+    await identity(p, a);
+    return (await response.json()).maps;
+  }
+
+  async function browserMapRequest(p, id, method, body) {
+    const path = apiPath(id);
+    return p.evaluate(async ({ path, method, body }) => {
+      const response = await fetch(path, {
+        method,
+        headers: method === 'GET' ? {} : { 'X-LDM-Request': '1', 'Content-Type': 'application/json' },
+        ...(body !== undefined && { body: JSON.stringify(body) }),
+      });
+      return { status: response.status, json: await response.json().catch(() => null) };
+    }, { path, method, body });
+  }
+
   async function annotation(p, value) {
     await hit(p.locator('[data-tool=ann]'));
     await point(p, await blankPoint(p, [[115, 420], [120, 355], [175, 370], [90, 320], [280, 290]]));
@@ -315,7 +346,7 @@ function suite(browser, config, width) {
       user: a.username, secrets: accounts.flatMap(x => [x.username, x.password]),
     });
     check(allowed, 'unsafe-screenshot-content');
-    await p.screenshot({ path: join(shots, `${width}-${name}.png`),
+    await p.screenshot({ path: join(shots, `online-${width}-${name}.png`),
       animations: 'disabled', timeout: 6_000, mask: [p.locator('input,textarea,.user-chip')] });
   }
 
@@ -368,6 +399,19 @@ function suite(browser, config, width) {
     edges: S.edges.map(({ from, to }) => ({ from, to })),
   }));
   const hasEdge = (m, from, to) => m.edges.some(e => e.from === from && e.to === to);
+  const draftCount = p => p.evaluate(() =>
+    JSON.parse(localStorage.getItem('live-dot-map:map'))?.document.nodes.length ?? 0);
+
+  async function canvasLogin(p) {
+    await hit(p.locator('#canvas-account'));
+    await hit(p.locator('#status-popover .primary'));
+    await p.waitForURL(/\/cloud\/#\/login\?canvas=/);
+  }
+
+  async function guestNavigation(p, action) {
+    expectRejection(p, 'GET', authPath('me'), 401);
+    await observe(p, 'GET', authPath('me'), action, 401);
+  }
 
   async function run(name, task) {
     if (config.selected && ![config.selected, 'auth', 'owner-setup-retry', 'cleanup'].includes(name)) return;
@@ -392,6 +436,7 @@ function suite(browser, config, width) {
 
   async function walkthrough() {
     const owner = account();
+    const other = account();
     await run('auth', async () => {
       mark('guest-list-guard');
       const guest = await page(await fresh());
@@ -475,37 +520,207 @@ function suite(browser, config, width) {
       mark('login-and-create');
       const p = await login(owner);
       const id = await create(p, owner);
-      mark('rename-map');
       await go(p, cloud('maps'));
-      const target = await mapCard(p, id);
+      const keep = await create(p, owner);
+      await go(p, cloud('maps'));
+      const reload = () => p.reload({ waitUntil: 'domcontentloaded' });
+      mark('delete-map');
+      await remove(p, owner, id);
+      const afterDelete = await freshList(p, owner, reload);
+      check(!afterDelete.some(m => m.id === id) && afterDelete.some(m => m.id === keep), 'deleted-map-still-listed-or-peer-missing');
+      await mapCard(p, keep);
+      check(await p.locator(`a[href=${JSON.stringify(editorPath(id))}]`).count() === 0, 'deleted-map-still-visible');
+      mark('fresh-login-after-delete');
+      const freshPage = await page(await fresh());
+      await go(freshPage, cloud('login'));
+      const freshMaps = await freshList(freshPage, owner, () => auth(freshPage, 'login', owner));
+      check(!freshMaps.some(m => m.id === id) && freshMaps.some(m => m.id === keep), 'deleted-map-in-fresh-list-or-peer-missing');
+      await mapCard(freshPage, keep);
+      mark('create-and-reload');
+      const created = await create(p, owner);
+      await go(p, cloud('maps'));
+      check((await freshList(p, owner, reload)).some(m => m.id === created), 'new-map-missing-after-reload');
+      mark('rename-map');
+      const target = await mapCard(p, keep);
       await hit(target.getByRole('button', { name: '改名', exact: true }));
       await p.getByLabel('新名称').fill('线上验收列表地图');
-      await observe(p, 'PATCH', apiPath(id), () => hit(button(p, '保存名称')));
+      await observe(p, 'PATCH', apiPath(keep), () => hit(button(p, '保存名称')));
+      await visible(heading(target, '线上验收列表地图'));
+      check((await freshList(p, owner, reload)).some(m => m.id === keep && m.title === '线上验收列表地图'), 'rename-missing-after-reload');
       await visible(heading(target, '线上验收列表地图'));
       mark('open-renamed-map');
-      await open(p, id);
+      await open(p, keep);
       check(await p.locator('#proj-name').textContent() === '线上验收列表地图', 'editor-title-not-renamed');
-      mark('delete-map');
-      await go(p, cloud('maps'));
-      await remove(p, owner, id);
-      await p.reload({ waitUntil: 'domcontentloaded' });
-      await identity(p, owner);
-      check(await p.locator(`a[href=${JSON.stringify(editorPath(id))}]`).count() === 0, 'deleted-map-still-listed');
     });
 
     await run('account-isolation', async () => {
       mark('login-and-create');
-      const id = await create(await login(owner), owner);
+      const source = await login(owner);
+      const id = await create(source, owner);
+      const before = await browserMapRequest(source, id, 'GET');
+      check(before.status === 200 && before.json?.document, 'owner-map-unavailable');
       mark('guest-editor-guard');
       const guest = await page(await fresh());
       expectRejection(guest, 'GET', authPath('me'), 401);
       await go(guest, editorPath(id));
       await visible(guest.locator('#login-title'), HTTP_MS);
       mark('unrelated-account-denied');
-      const other = await register(account());
-      expectRejection(other, 'GET', apiPath(id), 404);
-      await observe(other, 'GET', apiPath(id), () => go(other, editorPath(id)), 404);
-      await visible(other.getByRole('dialog', { name: '地图不存在', exact: true }));
+      const stranger = await register(other);
+      expectRejection(stranger, 'GET', apiPath(id), 404);
+      await observe(stranger, 'GET', apiPath(id), () => go(stranger, editorPath(id)), 404);
+      await visible(stranger.getByRole('dialog', { name: '地图不存在', exact: true }));
+      mark('unrelated-account-writes-denied');
+      await go(stranger, cloud('maps'));
+      for (const [method, body] of [
+        ['PUT', { baseVersion: before.json.version, document: before.json.document }],
+        ['PATCH', { title: '不得写入的标题' }],
+        ['DELETE', undefined],
+      ]) {
+        expectRejection(stranger, method, apiPath(id), 404);
+        const result = await browserMapRequest(stranger, id, method, body);
+        check(result.status === 404 && result.json?.error?.code === 'NOT_FOUND', `cross-account-${method.toLowerCase()}-not-denied`);
+      }
+      check(JSON.stringify(await browserMapRequest(source, id, 'GET')) === JSON.stringify(before), 'owner-map-changed');
+    });
+
+    await run('api-cache', async () => {
+      const p = await login(owner);
+      await create(p, owner);
+      mark('controlled-client');
+      await p.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL.endsWith('/sw.js'), undefined, { timeout: HTTP_MS });
+      const network = await p.context().newCDPSession(p);
+      await network.send('Network.enable');
+      const responses = [];
+      const cached = new Set();
+      network.on('Network.requestServedFromCache', event => cached.add(event.requestId));
+      network.on('Network.responseReceived', event => {
+        const url = new URL(event.response.url);
+        if (url.origin === origin && url.pathname === mapsPath) responses.push(event);
+      });
+      mark('repeated-api-get');
+      for (let i = 0; i < 2; i++) {
+        const result = await p.evaluate(async path => {
+          const response = await fetch(path);
+          await response.json();
+          return { status: response.status, cache: response.headers.get('cache-control') };
+        }, mapsPath);
+        check(result.status === 200 && /\bno-store\b/i.test(result.cache ?? ''), 'api-not-no-store');
+      }
+      check(responses.length === 2 && responses.every(({ requestId, response }) =>
+        !cached.has(requestId) && !response.fromDiskCache && !response.fromServiceWorker &&
+        !response.fromPrefetchCache), 'authenticated-api-cached-or-worker-served');
+      const stored = await p.evaluate(async () => {
+        for (const key of await caches.keys()) {
+          const requests = await (await caches.open(key)).keys();
+          if (requests.some(request => new URL(request.url).pathname.startsWith('/api/'))) return true;
+        }
+        return false;
+      });
+      check(!stored, 'authenticated-api-in-cache-storage');
+    });
+
+    await run('landing-and-drafts', async () => {
+      const entry = await page(await fresh());
+      mark('anonymous-landing');
+      const guestHome = () => guestNavigation(entry, () => go(entry, '/'));
+      await guestHome();
+      await visible(entry.locator('#landing-login'));
+      await visible(entry.locator('#landing-register'));
+      const clip = entry.locator('#intro video');
+      await clip.scrollIntoViewIfNeeded();
+      await entry.waitForFunction(() => document.querySelector('#intro video')?.currentTime > 0);
+      check(await clip.getAttribute('src') === `/media/s0-${mobile ? 'm' : 'd'}.mp4` &&
+        await entry.locator('#brain-figure').count() === 0, 'incorrect-landing-media');
+      if (shots) await entry.screenshot({ path: join(shots, `online-${width}-landing.png`) });
+      mark('home-login-link');
+      await hit(entry.locator('#landing-login'));
+      await visible(entry.locator('#login-title'));
+      mark('home-register-link');
+      await guestHome();
+      await hit(entry.locator('#landing-register'));
+      await visible(entry.locator('#register-username'));
+      await guestHome();
+      await guestNavigation(entry, () => hit(entry.locator('#hero-entry')));
+      const direct = button(entry, '直接开始');
+      mark('skip-onboarding');
+      await visible(direct);
+      if (shots) await entry.screenshot({ path: join(shots, `online-${width}-onboarding.png`) });
+      await hit(direct);
+      await visible(entry.locator('#canvas-account'));
+      mark('paint-three-nodes');
+      for (let i = 0; i < 3; i++) {
+        await hit(entry.locator('[data-tool=node]'));
+        await point(entry, { x: 85 + i * 85, y: 270 + i * 28 });
+      }
+      await entry.waitForFunction(() => window.S?.nodes.length === 3 || typeof S !== 'undefined' && S.nodes.length === 3);
+      const hint = entry.locator('#canvas-login-hint');
+      await visible(hint);
+      check(await entry.locator('#toast.on').filter({ hasText: '登录后可跨设备保存' }).count() === 0,
+        'duplicate-login-hints');
+      const hintBox = await hint.boundingBox();
+      for (const selector of ['#canvas-account', '#toolbar', '#panel.on']) {
+        const box = await entry.locator(selector).boundingBox();
+        check(box && (hintBox.x + hintBox.width <= box.x || box.x + box.width <= hintBox.x ||
+          hintBox.y + hintBox.height <= box.y || box.y + box.height <= hintBox.y), 'login-hint-overlap');
+      }
+      if (shots) await entry.screenshot({ path: join(shots, `online-${width}-three-nodes.png`) });
+      mark('anonymous-register-auto-save');
+      await canvasLogin(entry);
+      await hit(entry.getByRole('link', { name: '去注册', exact: true }));
+      const newcomer = account();
+      await observe(entry, 'POST', mapsPath, () => auth(entry, 'register', newcomer, false, false, true), 201);
+      await entry.waitForURL(/\/app\.html\?cloud=/);
+      const id = await mapId(entry);
+      await saved(entry);
+      await observe(entry, 'GET', apiPath(id), () => entry.reload({ waitUntil: 'domcontentloaded' }));
+      await saved(entry);
+      check((await model(entry)).nodes.length === 3, 'anonymous-draft-not-persisted');
+      check(!await direct.isVisible(), 'onboarding-reopened');
+      await screenshot(entry, newcomer, id, 'anonymous-auto-save');
+      mark('signed-in-landing-and-canvas');
+      await go(entry, '/');
+      await visible(entry.locator('#landing-maps'));
+      check(await entry.locator('#hero-entry').getAttribute('href') === '/cloud/#/maps' &&
+        !(await entry.locator('body').innerText()).includes('未登录'), 'landing-shows-guest-state');
+      await go(entry, '/app.html');
+      await visible(entry.locator('#canvas-account').filter({ hasText: '我的地图' }));
+      check(!(await entry.locator('#topbar').innerText()).includes('未登录'), 'canvas-shows-guest-state');
+      mark('remove-anonymous-test-map');
+      await go(entry, cloud('maps'));
+      await remove(entry, newcomer, id);
+    });
+
+    await run('same-tab-account-switch', async () => {
+      if (!other.registered) await register(other);
+      const entry = await page(await fresh());
+      mark('create-local-draft');
+      await guestNavigation(entry, () => go(entry, '/app.html'));
+      await hit(button(entry, '直接开始'));
+      await hit(entry.locator('[data-tool=node]'));
+      await point(entry, { x: 85, y: 270 });
+      const localCount = () => entry.waitForFunction(() =>
+        JSON.parse(localStorage.getItem('live-dot-map:map'))?.document.nodes.length === 1);
+      await localCount();
+      const creates = [];
+      entry.on('request', request => { if (requestMatches(request, 'POST', mapsPath)) creates.push(request); });
+      mark('sign-in-and-out-in-same-tab');
+      await go(entry, cloud('login'));
+      await auth(entry, 'login', owner);
+      await visible(button(entry, '保存到云端'));
+      await localCount();
+      await observe(entry, 'POST', authPath('logout'), () => hit(button(entry, '退出')), 204);
+      await visible(entry.locator('#login-title'));
+      mark('reopen-local-draft');
+      await guestNavigation(entry, () => entry.goBack());
+      await entry.waitForURL(`${origin}/app.html`);
+      check((await model(entry)).nodes.length === 1, 'previous-account-draft-not-restored');
+      await localCount();
+      mark('sign-in-as-other-account');
+      await canvasLogin(entry);
+      const list = await freshList(entry, other, () => auth(entry, 'login', other));
+      check(list.length === 0 && creates.length === 0, 'previous-account-draft-uploaded');
+      await visible(button(entry, '保存到云端'));
+      check(await draftCount(entry) === 1, 'previous-account-draft-lost');
     });
 
     await run('version-conflict', async () => {
