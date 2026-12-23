@@ -65,7 +65,7 @@ function removeExistingCsp(source) {
   return source
     .replace(/\s*<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '')
     .replace(/\s*<!-- v2 状态：Agent 自动读取和并发保护未启用时降级；本地草稿可恢复 -->/g, '')
-    .replace(/\s*<script\b[^>]*data-dotmap-(?:env|sw-update|fallback|pack|bridge|runtime)=["']v2["'][^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/\s*<script\b[^>]*data-dotmap-(?:env|sw-update|cloud-draft|fallback|pack|bridge|runtime)=["']v2["'][^>]*>[\s\S]*?<\/script>/gi, '')
     .replace(/\s*\/\* live-dot-map-v2:integration:start \*\/[\s\S]*?\/\* live-dot-map-v2:integration:end \*\//g, '');
 }
 
@@ -279,9 +279,10 @@ export async function buildApp(options = {}) {
     : html.replace(/<head[^>]*>/i, (match) => `${match}\n${cspMeta}`);
   const envBundle = (await bundle('src/web/env.mjs')).replace(/<\/script/gi, '<\\/script');
   const swUpdateBundle = (await bundle('src/web/sw-update.mjs')).replace(/<\/script/gi, '<\\/script');
+  const cloudDraftBundle = (await bundle('src/web/cloud-draft.mjs')).replace(/<\/script/gi, '<\\/script');
   const fallback = (await bundle('src/web/fallback-document.mjs')).replace(/<\/script/gi, '<\\/script');
   const pack = (await bundle('src/web/memory-pack.mjs')).replace(/<\/script/gi, '<\\/script');
-  const headScripts = `<script nonce="${nonce}" data-dotmap-env="v2">${envBundle}</script>\n<script nonce="${nonce}" data-dotmap-sw-update="v2">${swUpdateBundle}</script>\n<script nonce="${nonce}" data-dotmap-fallback="v2">${fallback}</script>\n<script nonce="${nonce}" data-dotmap-pack="v2">${pack}</script>`;
+  const headScripts = `<script nonce="${nonce}" data-dotmap-env="v2">${envBundle}</script>\n<script nonce="${nonce}" data-dotmap-sw-update="v2">${swUpdateBundle}</script>\n<script nonce="${nonce}" data-dotmap-cloud-draft="v2">${cloudDraftBundle}</script>\n<script nonce="${nonce}" data-dotmap-fallback="v2">${fallback}</script>\n<script nonce="${nonce}" data-dotmap-pack="v2">${pack}</script>`;
   html = html.replace(/<script\b/i, `${headScripts}\n<script`);
   const bridge = (await bundle('src/web/bridge-client.ts')).replace(/<\/script/gi, '<\\/script');
   const runtime = (await bundle('src/web/runtime.mjs')).replace(/<\/script/gi, '<\\/script');

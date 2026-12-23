@@ -2,7 +2,8 @@
 const LiveDotCloud = (() => {
   const CLOUD_URL_MAPS = '/cloud/#/maps';
   const CLOUD_URL_LOGIN = '/cloud/#/login';
-  const DRAFT_PREFIX = 'ldm-cloud-draft:v1:';
+  const sharedDraft = window.LiveDotCloudDraft;
+  const DRAFT_PREFIX = sharedDraft?.DRAFT_PREFIX || 'ldm-cloud-draft:v1:';
   const SAVE_DEBOUNCE_MS = 800;
   const KEEPALIVE_MAX_BYTES = 60 * 1024;
   const REQUEST_TIMEOUT_MS = 30 * 1000;
@@ -125,39 +126,24 @@ const LiveDotCloud = (() => {
   }
 
   function draftKeyFor(userId, mapId){
-    return `${DRAFT_PREFIX}${encodeURIComponent(String(userId))}:${encodeURIComponent(String(mapId))}`;
+    return sharedDraft.draftKeyFor(userId, mapId);
   }
 
   function readDraft(userId, mapId){
-    if (!userId || !mapId) return null;
-    try{
-      const raw = localStorage.getItem(draftKeyFor(userId, mapId));
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object' || !parsed.document || typeof parsed.document !== 'object') return null;
-      return parsed;
-    }catch{
-      return null;
-    }
+    return sharedDraft.readDraft(userId, mapId);
   }
 
   function writeDraft(doc, override){
     if (!state.userId || !state.mapId || !doc || typeof doc !== 'object') return false;
-    try{
-      const payload = {
-        userId: state.userId,
-        mapId: state.mapId,
-        title: override?.title ?? state.title ?? doc.name ?? '未命名地图',
-        baseVersion: Number.isInteger(override?.baseVersion) ? override.baseVersion : state.version,
-        cloudUpdatedAt: override?.cloudUpdatedAt ?? state.cloudUpdatedAt ?? '',
-        savedAt: new Date().toISOString(),
-        document: doc,
-      };
-      localStorage.setItem(draftKeyFor(state.userId, state.mapId), JSON.stringify(payload));
-      return true;
-    }catch{
-      return false;
-    }
+    return sharedDraft.writeDraft({
+      userId: state.userId,
+      mapId: state.mapId,
+      title: override?.title ?? state.title ?? doc.name ?? '未命名地图',
+      baseVersion: Number.isInteger(override?.baseVersion) ? override.baseVersion : state.version,
+      cloudUpdatedAt: override?.cloudUpdatedAt ?? state.cloudUpdatedAt ?? '',
+      savedAt: new Date().toISOString(),
+      document: doc,
+    });
   }
 
   function persistDraft(doc, override){
@@ -169,23 +155,12 @@ const LiveDotCloud = (() => {
 
   function clearDraft(userId = state.userId, mapId = state.mapId){
     if (!userId || !mapId) return;
-    try{ localStorage.removeItem(draftKeyFor(userId, mapId)); }catch{}
+    sharedDraft.removeDraft(userId, mapId);
     if (userId === state.userId && mapId === state.mapId) state.draftFailed = false;
   }
 
   function clearCloudDrafts(userId){
-    try{
-      const prefix = userId ? `${DRAFT_PREFIX}${encodeURIComponent(String(userId))}:` : DRAFT_PREFIX;
-      const keys = [];
-      for (let i = 0; i < localStorage.length; i++){
-        const k = localStorage.key(i);
-        if (k && k.startsWith(prefix)) keys.push(k);
-      }
-      for (const k of keys) localStorage.removeItem(k);
-      return keys.length;
-    }catch{
-      return 0;
-    }
+    return sharedDraft.clearCloudDrafts(userId);
   }
 
   function draftStatusMessage(msg){

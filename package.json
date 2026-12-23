@@ -6,6 +6,7 @@
   "scripts": {
     "build:core": "node scripts/build-core.mjs",
     "build:app": "node scripts/build-app.mjs --output app.html && node scripts/build-app.mjs --output dist/app.v2.html",
+    "build:cloud": "node scripts/build-cloud-web.mjs",
     "build:bridge": "node scripts/sync-tool-definitions.mjs && node scripts/build-cli.mjs",
     "sync:agent-skill": "node scripts/sync-agent-skill.mjs",
     "verify:agent-skill": "node scripts/verify-agent-skill.mjs",
