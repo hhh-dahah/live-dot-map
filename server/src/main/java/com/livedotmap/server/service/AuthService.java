@@ -60,19 +60,25 @@ public class AuthService {
 
     public AuthResult login(String username, String password, String clientIp) {
         String usernameLower = username.toLowerCase(Locale.ROOT);
-        rateLimitService.checkLoginAllowed(usernameLower, clientIp);
+        RateLimitService.LoginAttemptPermit permit = rateLimitService.acquireLoginSlot(usernameLower, clientIp);
 
-        Optional<UserRepository.UserRecord> userOpt = userRepository.findByUsernameLower(usernameLower);
-        String hashToVerify = userOpt.map(UserRepository.UserRecord::passwordHash).orElse(dummyHash);
-        boolean matched = passwordEncoder.matches(password, hashToVerify);
+        Optional<UserRepository.UserRecord> userOpt;
+        boolean matched;
+        try {
+            userOpt = userRepository.findByUsernameLower(usernameLower);
+            String hashToVerify = userOpt.map(UserRepository.UserRecord::passwordHash).orElse(dummyHash);
+            matched = passwordEncoder.matches(password, hashToVerify);
+        } catch (RuntimeException ex) {
+            rateLimitService.refundLoginPermit(permit);
+            throw ex;
+        }
 
         if (userOpt.isEmpty() || !matched) {
-            rateLimitService.recordLoginFailure(usernameLower, clientIp);
             throw new ApiException(HttpStatus.UNAUTHORIZED, "BAD_CREDENTIALS", "用户名或密码错误");
         }
 
         UserRepository.UserRecord user = userOpt.get();
-        rateLimitService.resetLoginUserIp(usernameLower, clientIp);
+        rateLimitService.releaseLoginOnSuccess(usernameLower, clientIp, permit);
         String rawToken = createSession(user.id(), clock.instant());
         return new AuthResult(user.id(), user.username(), rawToken);
     }

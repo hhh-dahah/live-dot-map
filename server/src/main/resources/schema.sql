@@ -4,7 +4,7 @@
 CREATE TABLE IF NOT EXISTS users (
     id VARCHAR(36) NOT NULL PRIMARY KEY,
     username VARCHAR(20) NOT NULL,
-    username_lower VARCHAR(20) NOT NULL,
+    username_lower VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
     password_hash VARCHAR(100) NOT NULL,
     created_at DATETIME(3) NOT NULL,
     UNIQUE KEY uk_users_username_lower (username_lower)

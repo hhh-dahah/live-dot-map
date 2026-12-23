@@ -1,8 +1,6 @@
 package com.livedotmap.server.config;
 
 import jakarta.annotation.PostConstruct;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
@@ -11,7 +9,7 @@ import java.nio.charset.StandardCharsets;
 @Component
 @ConfigurationProperties(prefix = "ldm")
 public class AppProperties {
-    private static final Logger log = LoggerFactory.getLogger(AppProperties.class);
+    private static final int MIN_PROXY_SECRET_BYTES = 32;
 
     private String proxySecret = "";
     private boolean cookieSecure = true;
@@ -22,8 +20,9 @@ public class AppProperties {
             throw new IllegalStateException("LDM_PROXY_SECRET must be configured before starting the server.");
         }
         int byteLength = proxySecret.getBytes(StandardCharsets.UTF_8).length;
-        if (byteLength < 32) {
-            log.warn("LDM_PROXY_SECRET is shorter than 32 bytes ({} bytes); use at least 32 random bytes in production.", byteLength);
+        if (byteLength < MIN_PROXY_SECRET_BYTES) {
+            throw new IllegalStateException(
+                    "LDM_PROXY_SECRET must be at least 32 bytes (UTF-8); got " + byteLength + " bytes.");
         }
     }
 

@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 
 @Service
 public class RateLimitService {
@@ -25,6 +26,50 @@ public class RateLimitService {
     public RateLimitService(RateLimitRepository rateLimitRepository, Clock clock) {
         this.rateLimitRepository = rateLimitRepository;
         this.clock = clock;
+    }
+
+    public LoginAttemptPermit acquireLoginSlot(String usernameLower, String clientIp) {
+        Instant now = clock.instant();
+        Instant expiresAt = now.plus(LOGIN_WINDOW);
+        Optional<RateLimitRepository.SlotLease> userIpLease = rateLimitRepository.tryAcquire(
+                loginUserIpKey(usernameLower, clientIp),
+                LOGIN_USER_IP_LIMIT,
+                now,
+                expiresAt
+        );
+        if (userIpLease.isEmpty()) {
+            throw tooManyAttempts("尝试次数过多，请稍后再试");
+        }
+
+        Optional<RateLimitRepository.SlotLease> ipLease;
+        try {
+            ipLease = rateLimitRepository.tryAcquire(
+                    loginIpKey(clientIp),
+                    LOGIN_IP_LIMIT,
+                    now,
+                    expiresAt
+            );
+        } catch (RuntimeException ex) {
+            rateLimitRepository.release(userIpLease.get(), clock.instant());
+            throw ex;
+        }
+        if (ipLease.isEmpty()) {
+            rateLimitRepository.release(userIpLease.get(), clock.instant());
+            throw tooManyAttempts("尝试次数过多，请稍后再试");
+        }
+        return new LoginAttemptPermit(userIpLease.get(), ipLease.get());
+    }
+
+    public void releaseLoginOnSuccess(String usernameLower, String clientIp, LoginAttemptPermit permit) {
+        Instant now = clock.instant();
+        rateLimitRepository.reset(loginUserIpKey(usernameLower, clientIp));
+        rateLimitRepository.release(permit.ipLease(), now);
+    }
+
+    public void refundLoginPermit(LoginAttemptPermit permit) {
+        Instant now = clock.instant();
+        rateLimitRepository.release(permit.ipLease(), now);
+        rateLimitRepository.release(permit.userIpLease(), now);
     }
 
     public void checkLoginAllowed(String usernameLower, String clientIp) {
@@ -44,6 +89,12 @@ public class RateLimitService {
 
     public void resetLoginUserIp(String usernameLower, String clientIp) {
         rateLimitRepository.reset(loginUserIpKey(usernameLower, clientIp));
+    }
+
+    public record LoginAttemptPermit(
+            RateLimitRepository.SlotLease userIpLease,
+            RateLimitRepository.SlotLease ipLease
+    ) {
     }
 
     public void consumeRegisterSlot(String clientIp) {
