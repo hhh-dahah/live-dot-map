@@ -423,8 +423,21 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
             stale.on('request', req => {
               if (mapApi.test(new URL(req.url()).pathname) && req.method() !== 'GET') requests.push(req.method());
             });
+            const autoUploads = [];
+            logoutList.on('request', req => {
+              if (new URL(req.url()).pathname === '/api/maps' && req.method() === 'POST') autoUploads.push(req.method());
+            });
+            await go(logoutList, app);
+            const directStart = button(logoutList, '直接开始');
+            if (await directStart.isVisible()) await hit(directStart);
+            assert.equal(await logoutList.evaluate(() => localStorage.getItem('live-dot-map:map')), null);
+            await hit(logoutList.locator('#canvas-account'));
+            await hit(logoutList.locator('#status-popover .primary'));
+            await logoutList.waitForURL(/\/cloud\/#\/login\?canvas=/);
             await signIn(logoutList, other);
             await mapsReady(logoutList);
+            await expect(logoutList.locator('.count-pill')).toHaveText('1 / 50');
+            assert.deepEqual(autoUploads, []);
             await addNote(stale, '换账号后旧页面不保存', 210, 660);
             await hit(button(logoutList, '退出'));
             await visible(logoutList.locator('#login-title'));
