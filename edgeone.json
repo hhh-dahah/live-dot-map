@@ -2,6 +2,11 @@
   "buildCommand": "node scripts/edgeone-build.mjs",
   "outputDirectory": ".edgeone-deploy",
   "nodeVersion": "22.11.0",
+  "cloudFunctions": {
+    "nodejs": {
+      "maxDuration": 60
+    }
+  },
   "redirects": [
     {
       "source": "/windows-installer/payload/livedot-bridge-win-x64.exe",
