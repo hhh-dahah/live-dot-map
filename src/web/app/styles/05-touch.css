@@ -5,6 +5,7 @@
 #sync-status{position:relative;display:flex;align-items:center;gap:6px;flex:none}
 #sync-status:empty{display:none}
 #cloud-bar{left:calc((100% - var(--dockspace,0px)) / 2);max-width:min(720px,calc(100vw - var(--dockspace,0px) - 24px))}
+body:has(#cloud-bar) #tool-hint{visibility:hidden}
 .menu.on{overflow:auto;overscroll-behavior:contain}
 .menu.on>*{flex-shrink:0}
 
@@ -69,7 +70,6 @@
   #cloud-bar :is(.btn,.later){min-height:44px}
   #cloud-bar .later{width:44px}
   #update-bar,#tool-hint,#toast{top:calc(var(--topbar-bottom,60px) + 6px);max-width:calc(100vw - var(--safe-left) - var(--safe-right));white-space:normal}
-  body:has(#cloud-bar) #tool-hint{visibility:hidden}
   body:has(#cloud-bar) :is(#update-bar,#toast){top:auto;bottom:calc(var(--safe-bottom) + var(--kb,0px) + var(--sheet-height,0px) + 58px)}
   #update-bar :is(.apply,.later),.menu button,#popover button,.ld-dialog button,#curation-card button{min-height:44px}
   #update-bar .later{min-width:44px}

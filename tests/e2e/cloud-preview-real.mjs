@@ -52,6 +52,17 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
               mask: [p.locator('input[type=password], input[autocomplete=current-password], input[autocomplete=new-password]')] });
           };
           const finish = async (p, n) => { await shot(p, n); console.log(`${width} PASS ${n}`); };
+          const noticeIsReachable = async p => {
+            await hit(p.locator('[data-tool=node]'));
+            await expect(p.locator('#tool-hint')).toHaveCSS('visibility', 'hidden');
+            const overlays = await p.locator('#cloud-bar .msg, #cloud-bar button').evaluateAll(items =>
+              items.map(el => {
+                const { x, y, width, height } = el.getBoundingClientRect();
+                const atCenter = document.elementFromPoint(x + width / 2, y + height / 2);
+                return Boolean(atCenter && el.contains(atCenter));
+              }));
+            assert.ok(overlays.length >= 2 && overlays.every(Boolean), 'Cloud notice and its buttons must not be covered');
+          };
           const saved = (p, timeout) => button(p, '状态：已保存').waitFor({ state: 'visible', timeout });
           const note = (p, value) => p.locator('.ann').filter({ hasText: value });
           const response = (p, method, path, status) => p.waitForResponse(r =>
@@ -235,6 +246,7 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
             await addNote(second, '第二页面改动', 145, 520);
             await conflictReply;
             await visible(second.locator('#cloud-bar[data-state=conflict]'));
+            await noticeIsReachable(second);
             await shot(second, stage);
             await hit(button(second, '另存为新云端地图'));
             await expect(second).not.toHaveURL(mapUrl);
@@ -253,6 +265,7 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
             await addNote(page, '停机期间改动', 155, 555);
             await unavailable;
             await visible(page.locator('#cloud-bar[data-state=error],#cloud-bar[data-state=offline]'));
+            await noticeIsReachable(page);
             await shot(page, '06-backend-down');
             await stack.startBackend();
             await saved(page, 35_000);
