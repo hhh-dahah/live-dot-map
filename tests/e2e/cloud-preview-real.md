@@ -17,6 +17,8 @@ node --test tests/e2e/cloud-preview-real.mjs
 `I1_SCREENSHOTS`。手机尺寸用浏览器真实触摸事件，不是物理手机。
 
 脚本自行在回环地址启动 Java（8080）和本地转发（8788）；这两个端口须空闲。
+L3 独占环境可设 `$env:I1_TARGET = 'l3'`，此时改用 8090、8798，
+且 `I1_ENV_FILE` 必须指向 `127.0.0.1:3307/livedotmap_l3`。
 Chrome 仅把 `preview.ldm.test` 解析到本机，以正常触发线上 UI，不改系统 DNS，
 不拦截或模拟业务请求。测试操作由页面发起，脚本只观察响应。数据库辅助程序
 仅对本次随机生成的账号制造会话过期，并在退出时清理该账号及关联数据。

@@ -8,6 +8,7 @@ import {
   validateForDraft,
 } from './shared.mjs';
 import { createDraftStore, createSyncController, readUnuploadedLocalDraft } from './sync.mjs';
+import { draftIdentity, resetCanvasAuth, startCanvasAuth } from './canvas-auth.mjs';
 import { EdgeSpatialIndex, ParallelIndex, buildEdgeIndex, cullPoints, visibleWorldBounds } from './scene-index.mjs';
 
 const STATUS_LABEL = Object.freeze({
@@ -247,6 +248,7 @@ export function installWebRuntime(options = {}) {
   const timers = new Set();
   let closed = false;
   let draftTimer = null;
+  let ownsCanvasDraft = false;
 
   const flushDraftNow = () => {
     if (draftTimer !== null) {
@@ -288,6 +290,11 @@ export function installWebRuntime(options = {}) {
         draftState.failed = false;
         draftState.canSave = true;
         draftState.lastError = null;
+        if (ownsCanvasDraft) {
+          try {
+            history.replaceState({ ...history.state, ldmCanvasDraft: draftIdentity(result.record) }, '');
+          } catch { /* Reloads fall back to manual draft upload. */ }
+        }
       }
       refreshStatusUI();
       return result;
@@ -538,6 +545,21 @@ export function installWebRuntime(options = {}) {
     hasPendingDraft,
     tryRestore,
     flushDraft: flushDraftNow,
+    enableCanvasAuth(allowNew) {
+      resetCanvasAuth();
+      const current = draftStore.inspect();
+      const identity = draftIdentity(current.record);
+      ownsCanvasDraft = Boolean(
+        (allowNew && current.status === 'empty') ||
+        (identity && identity === history.state?.ldmCanvasDraft)
+      );
+    },
+    resetCanvasAuth,
+    canvasAuthUrl(hasContent) {
+      const result = hasContent ? flushDraftNow() : null;
+      if (hasContent && !result?.persisted && canUseLocalDraft()) return null;
+      return startCanvasAuth(ownsCanvasDraft && result?.persisted ? result.record : null);
+    },
     wasRestored: () => draftState.restored,
     getStatus: () => ({
       canSave: draftState.canSave,

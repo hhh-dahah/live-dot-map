@@ -185,6 +185,40 @@ svg {
   color: var(--ice);
 }
 
+.landing-account {
+  position: fixed;
+  z-index: 30;
+  top: max(10px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.landing-account a:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 8px;
+  color: #154999;
+  background: #f7faff;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.landing-account a.landing-account-primary:not([hidden]) {
+  color: #fff;
+  background: #1d54aa;
+}
+
+.landing-account a:focus-visible {
+  outline: 2px solid #477bd2;
+  outline-offset: 3px;
+}
+
 .hero-entry:hover .hero-hint,
 .hero-entry:focus-visible .hero-hint {
   opacity: 1;

@@ -275,6 +275,11 @@ $('#redo').onclick = () => redo();
 
 /* ---------- 快捷键 ---------- */
 addEventListener('keydown', ev => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's' && !ev.altKey && !ev.shiftKey &&
+      window.LiveDotCanvasAccount?.saveShortcut()){
+    ev.preventDefault();
+    return;
+  }
   if (ev.target.matches('input,textarea,[contenteditable="true"]')) return;
   const k = ev.key.toLowerCase();
   if (ev.code === 'Space'){ spaceDown = true; viewport.style.cursor = 'grab'; }

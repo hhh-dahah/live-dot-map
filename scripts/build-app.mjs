@@ -184,7 +184,7 @@ window.LiveDotApp = {
     const effectiveState = state === 'fallback' && typeof IO !== 'undefined' && IO.readOnly ? 'readonly' : state;
     const draftStatus = effectiveState === 'fallback' ? window.LiveDotLocalDraft?.getStatus?.() : null;
     const fallbackColor = draftStatus?.conflict ? 'var(--warn)' : (draftStatus && (draftStatus.failed || !draftStatus.canSave) ? 'var(--danger)' : 'var(--pending)');
-    const fallbackLabel = draftStatus?.conflict ? '冲突' : (draftStatus && (draftStatus.failed || !draftStatus.canSave) ? '未保存' : (isOnline ? '未登录' : '仅存本机'));
+    const fallbackLabel = draftStatus?.conflict ? '冲突' : (draftStatus && (draftStatus.failed || !draftStatus.canSave) ? '未保存' : (isOnline ? '本地草稿' : '仅存本机'));
     const fallbackDetail = draftStatus?.conflict
       ? (draftStatus.corrupt ? '原草稿数据已损坏，为避免覆盖原数据，本次改动暂未写入' : '另一个标签页已更新草稿，本页改动未覆盖它')
       : (draftStatus && (draftStatus.failed || !draftStatus.canSave) ? '浏览器禁止存储或空间已满，改动未能保存，刷新会丢失内容' : detail);

@@ -4,9 +4,9 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
 import { chromium, expect } from '@playwright/test';
-import { launchStack } from './cloud-preview-stack.mjs';
+import { launchStack, proxyPort } from './cloud-preview-stack.mjs';
 
-const base = 'http://preview.ldm.test:8788';
+const base = `http://preview.ldm.test:${proxyPort}`;
 const app = `${base}/app.html`;
 const maps = `${base}/cloud/#/maps`;
 const login = `${base}/cloud/#/login`;

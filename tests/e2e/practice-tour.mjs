@@ -93,6 +93,7 @@ for (const touch of [false,true]){
       assert.ok(Math.abs(welcome.x+welcome.width/2-viewport.width/2)<2 && Math.abs(welcome.y+welcome.height/2-viewport.height/2)<2);
       if (shots) await page.waitForFunction(() => document.querySelector('#tour-welcome path').getAnimations()[0]?.currentTime >= 2150);
       await shot('00-welcome');
+      assert.deepEqual(requests.splice(0), [['GET', '/api/auth/me']]);
       await click(page.locator('#tour-welcome [data-action=start]'));
       await step(1);
       await shot('01-pan');

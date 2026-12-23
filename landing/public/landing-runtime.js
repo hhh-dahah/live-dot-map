@@ -3,7 +3,6 @@
   "use strict";
 
   var reducedQuery = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
-  var barQuery = window.matchMedia ? window.matchMedia("(max-width: 1399px)") : null;
   var mobileQuery = window.matchMedia ? window.matchMedia("(max-width: 720px)") : null;
 
   function isReducedMotion() {
@@ -23,54 +22,6 @@
     } catch (_err) {
       // The resting CSS scene stays visible
     }
-  }
-
-  // 2. Show single persistent entry only after scrolling past hero
-  var heroSection = document.getElementById("top");
-  var heroEntry = document.getElementById("hero-entry");
-  var topbarShell = document.getElementById("topbar-shell");
-  var cornerEntry = document.getElementById("corner-entry");
-
-  function setCornerVisible(visible) {
-    if (!cornerEntry) return;
-    if (topbarShell) {
-      topbarShell.classList.toggle("is-stuck", visible);
-    }
-    if (visible) {
-      cornerEntry.classList.add("is-visible");
-      cornerEntry.setAttribute("aria-hidden", "false");
-      cornerEntry.setAttribute("tabindex", "0");
-    } else {
-      cornerEntry.classList.remove("is-visible");
-      cornerEntry.setAttribute("aria-hidden", "true");
-      cornerEntry.setAttribute("tabindex", "-1");
-      if (document.activeElement === cornerEntry && heroEntry) {
-        heroEntry.focus({ preventScroll: true });
-      }
-    }
-  }
-
-  function updateEntryVisibility() {
-    if (!heroSection || !cornerEntry) return;
-    var heroRect = heroSection.getBoundingClientRect();
-    var barMode = barQuery ? barQuery.matches : window.innerWidth <= 1399;
-    var threshold = barMode && topbarShell ? topbarShell.getBoundingClientRect().height : 0;
-    setCornerVisible(heroRect.bottom <= threshold + 2);
-  }
-
-  var scrollRaf = 0;
-  function scheduleEntryUpdate() {
-    if (scrollRaf) return;
-    scrollRaf = window.requestAnimationFrame(function () {
-      scrollRaf = 0;
-      updateEntryVisibility();
-    });
-  }
-
-  if (heroSection && cornerEntry) {
-    window.addEventListener("scroll", scheduleEntryUpdate, { passive: true });
-    window.addEventListener("resize", scheduleEntryUpdate, { passive: true });
-    updateEntryVisibility();
   }
 
   // 3. Play brain SVG animation once when figure scrolls into view (uses <picture> so only one variant loads)

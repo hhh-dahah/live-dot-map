@@ -1,3 +1,5 @@
+import LandingAccount from "./landing-account";
+
 export default function Home() {
   return (
     <>
@@ -49,22 +51,7 @@ export default function Home() {
           </a>
         </section>
 
-        {/* Single persistent entry: floating corner on wide desktop (>=1400px), white sticky topbar on mobile/narrow desktop (<1400px) */}
-        <div id="topbar-shell" className="topbar-shell">
-          <a
-            id="corner-entry"
-            className="corner-entry"
-            href="/app.html"
-            tabIndex={-1}
-            aria-hidden="true"
-          >
-            <span>进入项目空间</span>
-            <svg className="corner-entry-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <line x1="5" y1="12" x2="19" y2="12"/>
-              <polyline points="13 6 19 12 13 18"/>
-            </svg>
-          </a>
-        </div>
+        <LandingAccount />
 
         {/* 1. 共脑 #intro (only centered section; large brain diagram replaces small icon) */}
         <section id="intro" className="band band-brain">
