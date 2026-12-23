@@ -129,7 +129,7 @@ function applyName(){
 }
 function warnReadOnly(){
   toast(`这个文件版本太新，只能看不能改`);
-  window.LiveDotApp?.setStatus('fallback', `这个文件版本太新，只能看不能改`);
+  window.LiveDotApp?.setStatus('readonly', `这个文件版本太新，只能看不能改`);
 }
 function queueReadOnlyRestore(){
   if (!IO.readOnly || IO.restorePending) return;
@@ -152,8 +152,13 @@ function acceptMapDocument(document, source='import'){
   applyName(); render(); renderPanel();
   if (prepared.document.view) applyView(); else fitView();
   syncBadge();
-  if (prepared.readOnly) queueMicrotask(() => window.LiveDotApp?.setStatus('fallback', `这个文件版本太新，只能看不能改`));
-  else if (source !== 'bridge' && source !== 'cloud') queueMicrotask(() => window.LiveDotApp?.setStatus('fallback', '改动暂时只存在浏览器里 · 双击桌面上的「活点地图」图标打开，Agent 才能看到'));
+  if (prepared.readOnly) queueMicrotask(() => window.LiveDotApp?.setStatus('readonly', `这个文件版本太新，只能看不能改`));
+  else if (source !== 'bridge' && source !== 'cloud'){
+    const offlineMsg = window.LiveDotEnv?.isOnline?.()
+      ? '尚未登录，登录后可以保存这张地图'
+      : '改动暂时只存在浏览器里 · 双击桌面上的「活点地图」图标打开，Agent 才能看到';
+    queueMicrotask(() => window.LiveDotApp?.setStatus('fallback', offlineMsg));
+  }
   return prepared;
 }
 /* 同步状态点:灰=演示模式,黄=保存中,绿=已同步 */
@@ -170,16 +175,50 @@ function syncBadge(){
   if (!dot){
     dot = document.createElement('button'); dot.id = 'sync-dot'; dot.type = 'button';
     dot.setAttribute('aria-label', '查看连接状态');
-    dot.style.cssText = 'width:8px;height:8px;border-radius:50%;flex:none';
-    dot.addEventListener('click', () => { if (!window.LiveDotUI?.openStatus?.()) toast(dot.title || '连接状态'); });
+    dot.addEventListener('click', () => {
+      if (window.LiveDotCloud?.isCloudEntry?.()){ window.LiveDotCloud.onStatusClick?.(); return; }
+      if (!window.LiveDotUI?.openStatus?.(dot)) toast(dot.title || '连接状态');
+    });
     $('#project-pill').insertBefore(dot, $('#proj-menu-btn'));
+  }
+  let label = $('#sync-label');
+  if (!label){
+    label = document.createElement('button'); label.id = 'sync-label'; label.type = 'button';
+    label.addEventListener('click', () => {
+      if (window.LiveDotCloud?.isCloudEntry?.()){ window.LiveDotCloud.onStatusClick?.(); return; }
+      if (!window.LiveDotUI?.openStatus?.(label)) toast(dot.title || label.title || '连接状态');
+    });
+    $('#project-pill').insertBefore(label, $('#proj-menu-btn'));
   }
   // 云端模式与桥接模式各自接管状态灯，纯文件模式由 IO 状态兜底
   if (window.LiveDotCloud?.isCloudEntry?.()){
     window.LiveDotCloud.syncBadge();
   } else if (!window.LiveDotBridge?.active){
-    dot.style.background = IO.readOnly ? 'var(--pending)' : (!IO.mapFile ? 'var(--border)' : (IO.saveTimer ? 'var(--note-border)' : 'var(--success)'));
-    dot.title = (IO.readOnly ? `未知 schema version ${IO.sourceVersion}，只读浏览` : (!IO.mapFile ? '未选择项目，改动不会保存' : (IO.saveTimer ? '保存中…' : '已保存'))) + agentActivityLine();
+    const isOnline = Boolean(window.LiveDotEnv?.isOnline?.());
+    if (IO.readOnly){
+      dot.style.background = 'var(--warn)';
+      const roTitle = `这个文件版本太新，只能看不能改` + agentActivityLine();
+      dot.title = roTitle;
+      label.title = roTitle;
+      label.textContent = '只读';
+      label.setAttribute('aria-label', '状态：只读');
+    } else if (!IO.mapFile){
+      dot.style.background = 'var(--pending)';
+      const localText = isOnline ? '未登录' : '仅存本机';
+      const localTitle = (isOnline ? '还没有保存到云端' : '未选择项目，仅存本机') + agentActivityLine();
+      dot.title = localTitle;
+      label.title = localTitle;
+      label.textContent = localText;
+      label.setAttribute('aria-label', '状态：' + localText);
+    } else {
+      dot.style.background = IO.saveTimer ? 'var(--note-border)' : 'var(--success)';
+      const fsText = IO.saveTimer ? '保存中' : '已保存';
+      const fsTitle = (IO.saveTimer ? '保存中…' : '已保存') + agentActivityLine();
+      dot.title = fsTitle;
+      label.title = fsTitle;
+      label.textContent = fsText;
+      label.setAttribute('aria-label', '状态：' + fsText);
+    }
   }
   syncProjectPill();
   const activeNodes = S.nodes.filter(n => !n.archived && !n.shelved).length;

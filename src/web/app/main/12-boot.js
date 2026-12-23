@@ -46,7 +46,8 @@ function showGuide(manual){
   if (manual) seen();
 }
 async function showFirstMapGuide(){
-  const ov = $('#first-map-guide'); if (!ov) return;
+  let ov = $('#first-map-guide'); if (!ov) return;
+  window.LiveDotUI?.closeStatus?.();
   const choices = $('#first-guide-choices'); if (!choices) return;
   const seen = () => { try{ localStorage.setItem('dotmap-guide-seen','1'); }catch{} };
   const close = () => ov.classList.remove('on');
@@ -125,7 +126,7 @@ function loadDemoMap(){
   IO.sourceDocument = null; IO.sourceVersion = null; IO.readOnly = false; IO.mapFile = null; IO.mapId = null;
   currentMapDir = '.live-dot-map';
   S = seed(); undoStack = []; redoStack = [];
-  applyName(); render(); fitView(); toast('已加载简单示例（不会读取项目文件）');
+  applyName(); render(); fitView(); syncBadge(); toast('已加载简单示例（不会读取项目文件）');
 }
 function showTutorial(){
   const ov = overlayCard(`
@@ -146,7 +147,7 @@ function showTutorial(){
 // PWA:注册 service worker(file:// 双击打开时自动跳过)
 // 本地桥 loopback 页面不注册：SW 会拦截 /api/v1/*（Firefox 的 EventSource 尤其受影响），
 // 且本地协作页面的应用壳应始终来自当前桥版本，不需要离线缓存。
-if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !/^(127\.0\.0\.1|localhost|\[::1\])/.test(location.hostname)){
+if ('serviceWorker' in navigator && window.LiveDotEnv?.isOnline?.()){
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 const q = new URLSearchParams(location.search);
@@ -181,9 +182,13 @@ if (q.get('stress')){
 render();
 fitView();
 if (window.LiveDotCloud?.isCloudEntry?.()){
+  const projNameEl = $('#proj-name');
+  if (projNameEl) projNameEl.textContent = '正在打开…';
+  document.title = '活点地图 — 正在打开…';
   // 云端模式：只走云端读取与自动保存，不连本地桥、不轮询本地文件、不弹首次引导
   void window.LiveDotCloud.boot();
 } else {
+  applyName();
   if (q.get('from') === 'agent'){
     agentWork('正在建立地图…', () => { render(); }, 1400);
   }
@@ -203,10 +208,26 @@ const LiveDotUI = (() => {
   let current = 'saved';
   let episodeOpen = false; // 同一次断线只自动弹一次,恢复后才复位
   let ov = null;
+  let statusPop = null;
+  let popCleanup = null;
   let standaloneSeen = false;
   try { standaloneSeen = localStorage.getItem('dotmap-standalone-seen') === '1'; } catch { /* 隐私模式 */ }
 
-  function close(){ ov?.remove(); ov = null; }
+  function isFirstGuideVisible(){
+    return Boolean(document.querySelector('#first-map-guide.on'));
+  }
+
+  function closePopoverStatus(){
+    if (popCleanup){ popCleanup(); popCleanup = null; }
+    statusPop?.remove();
+    statusPop = null;
+  }
+
+  function close(){
+    ov?.remove();
+    ov = null;
+    closePopoverStatus();
+  }
 
   function dialog({ title, body, primary, footnote }){
     close();
@@ -246,18 +267,104 @@ const LiveDotUI = (() => {
 
   function showStandalone(){
     dialog({
-      title: '单机模式',
+      title: '仅存本机',
       body: '现在内容能保存在这个文件里，但 Agent 看不到。想让 Agent 看到，双击桌面上的「活点地图」图标打开。',
       primary: { label: '知道了', onClick(){ close(); } }
     });
+  }
+
+  function showOnlineUnauth(triggerEl){
+    if (statusPop){
+      closePopoverStatus();
+      return;
+    }
+    close();
+    const pop = document.createElement('div');
+    pop.id = 'status-popover';
+    pop.className = 'status-popover';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-modal', 'false');
+    pop.setAttribute('aria-label', '还没有保存到云端');
+
+    const title = document.createElement('div');
+    title.className = 'sp-title';
+    title.textContent = '还没有保存到云端';
+
+    const body = document.createElement('div');
+    body.className = 'sp-body';
+    body.textContent = '登录后可以保存这张地图，换手机或电脑也能继续。';
+
+    const note = document.createElement('div');
+    note.className = 'sp-note';
+    note.textContent = '现在刷新页面会丢失内容。';
+
+    const actions = document.createElement('div');
+    actions.className = 'sp-actions';
+
+    const primary = document.createElement('button');
+    primary.type = 'button';
+    primary.className = 'sp-btn primary';
+    primary.textContent = '登录 / 注册';
+    primary.addEventListener('click', () => {
+      const targetUrl = window.LiveDotCloud?.loginUrl?.() || '/cloud/#/login?next=%2Fcloud%2F%23%2Fmaps';
+      closePopoverStatus();
+      location.assign(targetUrl);
+    });
+
+    const secondary = document.createElement('button');
+    secondary.type = 'button';
+    secondary.className = 'sp-btn';
+    secondary.textContent = '先不登录';
+    secondary.addEventListener('click', () => {
+      closePopoverStatus();
+      triggerEl?.focus?.();
+    });
+
+    actions.append(primary, secondary);
+    pop.append(title, body, note, actions);
+    document.body.appendChild(pop);
+    statusPop = pop;
+
+    const anchor = document.querySelector('#project-pill') || triggerEl;
+    if (anchor){
+      const rect = anchor.getBoundingClientRect();
+      const popWidth = Math.min(312, Math.max(220, window.innerWidth - 16));
+      pop.style.width = `${popWidth}px`;
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - popWidth - 8));
+      pop.style.left = `${left}px`;
+      pop.style.top = `${Math.round(rect.bottom + 6)}px`;
+    }
+
+    const onOutside = (e) => {
+      const t = e.target;
+      if (pop.contains(t) || t === document.querySelector('#sync-dot') || t === document.querySelector('#sync-label')) return;
+      closePopoverStatus();
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape'){
+        closePopoverStatus();
+        triggerEl?.focus?.();
+      }
+    };
+    document.addEventListener('pointerdown', onOutside);
+    document.addEventListener('keydown', onKey);
+    popCleanup = () => {
+      document.removeEventListener('pointerdown', onOutside);
+      document.removeEventListener('keydown', onKey);
+    };
+    primary.focus();
   }
 
   function onStatusChange(state){
     if (window.LiveDotCloud?.isCloudEntry?.()) return;
     current = state;
     if (ONLINE.has(state)){ episodeOpen = false; close(); return; }
-    // 无桥直开文件 = 单机模式,仅首次提示;有桥时的 fallback(导入旧文件等)不弹。
+    // 首次引导显示期间不弹任何状态弹窗，也不提前消耗单机提示标记。
+    if (isFirstGuideVisible()) return;
+    if (state === 'readonly' || state === 'conflict') return;
+    // 线上未登录不自动弹窗；本机直开文件仅首次提示。
     if (state === 'fallback'){
+      if (window.LiveDotEnv?.isOnline?.()) return;
       if (!window.LiveDotBridge?.active && !standaloneSeen){
         standaloneSeen = true;
         try { localStorage.setItem('dotmap-standalone-seen', '1'); } catch { /* 隐私模式 */ }
@@ -265,22 +372,28 @@ const LiveDotUI = (() => {
       }
       return;
     }
-    // conflict 不是断线(语义是双方同时改了),不弹断线窗,详情留在状态点 hover。
     if ((state === 'offline' || state === 'error') && !episodeOpen){
       episodeOpen = true;
       showOffline();
     }
   }
 
-  /* 点状态灯:断线类状态重新打开指引;其余(含 conflict)交给调用方 toast */
-  function openStatus(){
-    if (ONLINE.has(current) || current === 'conflict') return false;
-    if (current === 'fallback' && !window.LiveDotBridge?.active){ showStandalone(); return true; }
+  /* 点状态灯或状态文字:线上未登录打开贴顶栏小面板,本机打开说明,断线重开指引 */
+  function openStatus(triggerEl){
+    if (ONLINE.has(current) || current === 'conflict' || current === 'readonly') return false;
+    if (current === 'fallback'){
+      if (window.LiveDotEnv?.isOnline?.()){
+        showOnlineUnauth(triggerEl || document.querySelector('#sync-label') || document.querySelector('#sync-dot'));
+        return true;
+      }
+      if (!window.LiveDotBridge?.active){ showStandalone(); return true; }
+      return false;
+    }
     showOffline();
     return true;
   }
 
-  return { onStatusChange, openStatus };
+  return { onStatusChange, openStatus, closeStatus: close };
 })();
 window.LiveDotUI = LiveDotUI;
 

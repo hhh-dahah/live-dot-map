@@ -52,6 +52,7 @@ const sourceBlock = object => (object.createdBy || object.updatedBy)
   ? field('来源', `<div class="v" style="cursor:default">${esc(actorLabel(object.createdBy))}创建${object.updatedBy ? ` · ${esc(actorLabel(object.updatedBy))}更新` : ''}</div>`)
   : '';
 const seed = () => ({
+  name:'示例地图',
   view:{x:0,y:0,k:1},
   routes:[
     {id:'r1', name:'动态壁纸',   source:null},

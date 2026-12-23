@@ -123,10 +123,16 @@
 
 /* 窄屏或右侧面板挤占地图可见区时：顶栏、工具栏与缩放条自适应防遮挡 */
 .narrow-dock #topbar{justify-content:space-between;gap:6px}
-.narrow-dock #topbar>#project-pill{padding:0;width:38px;height:38px;border-radius:8px;justify-content:center;overflow:hidden;flex:none}
-.narrow-dock #topbar>#project-pill>*:not(#proj-btn){display:none !important}
-.narrow-dock #topbar>#project-pill #proj-btn{padding:0;width:100%;height:100%;justify-content:center}
-.narrow-dock #topbar>#project-pill #proj-btn>*:not(svg){display:none !important}
+.narrow-dock #topbar>#project-pill{padding:0 6px 0 4px;height:44px;max-width:none;border-radius:8px;justify-content:flex-start;overflow:hidden;flex:0 1 auto;min-width:0;gap:4px}
+.narrow-dock #topbar>#project-pill .pilldiv,
+.narrow-dock #topbar>#project-pill #proj-folder-name,
+.narrow-dock #topbar>#project-pill #proj-menu-btn,
+.narrow-dock #topbar>#project-pill #map-btn>svg{display:none !important}
+.narrow-dock #topbar>#project-pill #proj-btn{padding:0;width:24px;height:44px;justify-content:center;flex:none}
+.narrow-dock #topbar>#project-pill #map-btn{padding:0 2px;min-width:0;flex:0 1 auto;overflow:hidden}
+.narrow-dock #topbar>#project-pill #proj-name{max-width:100%;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.narrow-dock #topbar>#project-pill #sync-dot{flex:none}
+.narrow-dock #topbar>#project-pill #sync-label{flex:none;padding:0 2px;height:44px;white-space:nowrap}
 .narrow-dock #topbar>#toolbar{position:relative;left:auto;transform:none;margin:0;flex:none;padding:3px;gap:2px}
 .narrow-dock #topbar>#toolbar .icb{width:32px;height:32px}
 .narrow-dock #topbar>#toolbar .icb svg{width:16px;height:16px}
@@ -135,10 +141,16 @@
 
 @media (max-width:680px){
   #topbar{justify-content:space-between;gap:6px}
-  #topbar>#project-pill{padding:0;width:38px;height:38px;border-radius:8px;justify-content:center;overflow:hidden;flex:none}
-  #topbar>#project-pill>*:not(#proj-btn){display:none !important}
-  #topbar>#project-pill #proj-btn{padding:0;width:100%;height:100%;justify-content:center}
-  #topbar>#project-pill #proj-btn>*:not(svg){display:none !important}
+  #topbar>#project-pill{padding:0 6px 0 4px;height:44px;max-width:none;border-radius:8px;justify-content:flex-start;overflow:hidden;flex:0 1 auto;min-width:0;gap:4px}
+  #topbar>#project-pill .pilldiv,
+  #topbar>#project-pill #proj-folder-name,
+  #topbar>#project-pill #proj-menu-btn,
+  #topbar>#project-pill #map-btn>svg{display:none !important}
+  #topbar>#project-pill #proj-btn{padding:0;width:24px;height:44px;justify-content:center;flex:none}
+  #topbar>#project-pill #map-btn{padding:0 2px;min-width:0;flex:0 1 auto;overflow:hidden}
+  #topbar>#project-pill #proj-name{max-width:100%;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #topbar>#project-pill #sync-dot{flex:none}
+  #topbar>#project-pill #sync-label{flex:none;padding:0 2px;height:44px;white-space:nowrap}
   #topbar>#toolbar{position:relative;left:auto;transform:none;margin:0;flex:none;padding:3px;gap:2px}
   #topbar>#toolbar .icb{width:32px;height:32px}
   #topbar>#toolbar .icb svg{width:16px;height:16px}

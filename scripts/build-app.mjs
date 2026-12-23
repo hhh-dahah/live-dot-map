@@ -65,7 +65,7 @@ function removeExistingCsp(source) {
   return source
     .replace(/\s*<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi, '')
     .replace(/\s*<!-- v2 状态：Agent 自动读取和并发保护未启用时降级；本地草稿可恢复 -->/g, '')
-    .replace(/\s*<script\b[^>]*data-dotmap-(?:fallback|pack|bridge|runtime)=["']v2["'][^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/\s*<script\b[^>]*data-dotmap-(?:env|sw-update|fallback|pack|bridge|runtime)=["']v2["'][^>]*>[\s\S]*?<\/script>/gi, '')
     .replace(/\s*\/\* live-dot-map-v2:integration:start \*\/[\s\S]*?\/\* live-dot-map-v2:integration:end \*\//g, '');
 }
 
@@ -140,10 +140,37 @@ window.LiveDotApp = {
     let dot = document.querySelector('#sync-dot');
     if (!dot){ syncBadge(); dot = document.querySelector('#sync-dot'); }
     let label = document.querySelector('#sync-label');
-    if (!label){ label = document.createElement('span'); label.id='sync-label'; label.style.cssText='font-size:11px;color:var(--muted);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'; document.querySelector('#project-pill').insertBefore(label, document.querySelector('#proj-menu-btn')); }
-    const states = {draft:['var(--success)','正常'],saving:['var(--success)','正常'],saved:['var(--success)','正常'],dirty:['var(--warn)','待保存'],offline:['var(--danger)','断线'],conflict:['var(--danger)','冲突'],error:['var(--danger)','异常'],fallback:['var(--danger)','降级']};
-    const current = states[state] || ['var(--warn)','未知状态']; dot.style.background=current[0]; dot.title=(detail || current[1]) + (typeof agentActivityLine === 'function' ? agentActivityLine() : ''); label.textContent=current[1];
-    try{ window.LiveDotUI?.onStatusChange?.(state, detail); }catch{ /* 状态弹窗是附加能力，不能影响主流程 */ }
+    if (!label){
+      label = document.createElement('button');
+      label.id = 'sync-label';
+      label.type = 'button';
+      label.addEventListener('click', () => {
+        if (window.LiveDotCloud?.isCloudEntry?.()){ window.LiveDotCloud.onStatusClick?.(); return; }
+        if (!window.LiveDotUI?.openStatus?.(label)) toast(dot?.title || label.title || '连接状态');
+      });
+      document.querySelector('#project-pill')?.insertBefore(label, document.querySelector('#proj-menu-btn'));
+    }
+    const isOnline = Boolean(window.LiveDotEnv?.isOnline?.());
+    const effectiveState = state === 'fallback' && typeof IO !== 'undefined' && IO.readOnly ? 'readonly' : state;
+    const states = {
+      draft:['var(--success)','正常'],
+      saving:['var(--success)','正常'],
+      saved:['var(--success)','正常'],
+      dirty:['var(--warn)','待保存'],
+      offline:['var(--danger)','断线'],
+      conflict:['var(--danger)','冲突'],
+      error:['var(--danger)','异常'],
+      readonly:['var(--warn)','只读'],
+      fallback:['var(--pending)', isOnline ? '未登录' : '仅存本机'],
+    };
+    const current = states[effectiveState] || ['var(--warn)','未知状态'];
+    dot.style.background = current[0];
+    const titleText = (detail || current[1]) + (typeof agentActivityLine === 'function' ? agentActivityLine() : '');
+    dot.title = titleText;
+    label.title = titleText;
+    label.textContent = current[1];
+    label.setAttribute('aria-label', '状态：' + current[1]);
+    try{ window.LiveDotUI?.onStatusChange?.(effectiveState, detail); }catch{ /* 状态弹窗是附加能力，不能影响主流程 */ }
   },
   // 桥客户端需要用户拍板时用的确认框；cancelLabel 传 null 只留一个按钮。
   confirm(options){
@@ -214,9 +241,11 @@ export async function buildApp(options = {}) {
   html = headMarker.test(html)
     ? html.replace(headMarker, (match) => `${match}\n${cspMeta}\n${modeMarker}`)
     : html.replace(/<head[^>]*>/i, (match) => `${match}\n${cspMeta}`);
+  const envBundle = (await bundle('src/web/env.mjs')).replace(/<\/script/gi, '<\\/script');
+  const swUpdateBundle = (await bundle('src/web/sw-update.mjs')).replace(/<\/script/gi, '<\\/script');
   const fallback = (await bundle('src/web/fallback-document.mjs')).replace(/<\/script/gi, '<\\/script');
   const pack = (await bundle('src/web/memory-pack.mjs')).replace(/<\/script/gi, '<\\/script');
-  const headScripts = `<script nonce="${nonce}" data-dotmap-fallback="v2">${fallback}</script>\n<script nonce="${nonce}" data-dotmap-pack="v2">${pack}</script>`;
+  const headScripts = `<script nonce="${nonce}" data-dotmap-env="v2">${envBundle}</script>\n<script nonce="${nonce}" data-dotmap-sw-update="v2">${swUpdateBundle}</script>\n<script nonce="${nonce}" data-dotmap-fallback="v2">${fallback}</script>\n<script nonce="${nonce}" data-dotmap-pack="v2">${pack}</script>`;
   html = html.replace(/<script\b/i, `${headScripts}\n<script`);
   const bridge = (await bundle('src/web/bridge-client.ts')).replace(/<\/script/gi, '<\\/script');
   const runtime = (await bundle('src/web/runtime.mjs')).replace(/<\/script/gi, '<\\/script');

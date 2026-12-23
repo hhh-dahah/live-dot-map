@@ -362,9 +362,13 @@ const LiveDotCloud = (() => {
     }
     let label = $('#sync-label');
     if (!label){
-      label = document.createElement('span');
+      label = document.createElement('button');
       label.id = 'sync-label';
-      label.style.cssText = 'font-size:11px;color:var(--muted);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+      label.type = 'button';
+      label.addEventListener('click', () => {
+        if (state.entry){ onStatusDotClick(); return; }
+        if (!window.LiveDotUI?.openStatus?.(label)) toast(dot.title || label.title || '连接状态');
+      });
       $('#project-pill')?.insertBefore(label, $('#proj-menu-btn'));
     }
     return { dot, label };
@@ -391,6 +395,7 @@ const LiveDotCloud = (() => {
     label.textContent = meta[1];
     dot.title = state.detail ? `${meta[1]}：${state.detail}` : meta[1];
     label.title = dot.title;
+    label.setAttribute('aria-label', '状态：' + meta[1]);
     renderCloudBar();
   }
 
@@ -1400,6 +1405,25 @@ const LiveDotCloud = (() => {
       }
     };
 
+    // 0. 在首次读取 /api 之前检查并接管等待中的新版 Service Worker
+    const swResult = await window.LiveDotSwUpdate?.ensureFreshServiceWorker?.({
+      hasStartedEditing: () => state.active || state.dirtySeq > 0,
+    });
+    if (swResult && swResult.ok === false){
+      stopSlowHint();
+      const msg = swResult.message || '请关闭其他活点地图标签页后重试';
+      setCloudStatus('error', msg);
+      showStateOverlay({
+        title: '无法更新页面',
+        body: msg,
+        actions: [
+          { label: '返回云端地图', onClick: () => goTo(CLOUD_URL_MAPS) },
+          { label: '重试', primary: true, onClick: () => { void boot(); } },
+        ],
+      });
+      return;
+    }
+
     // 1. 检查登录状态
     let meRes;
     try{
@@ -1606,6 +1630,7 @@ const LiveDotCloud = (() => {
     scheduleSave,
     flushSaveNow,
     syncBadge,
+    onStatusClick: onStatusDotClick,
     rename,
     saveAsNew: saveAsNewCloudMap,
     loadLatest: resolveLoadLatest,

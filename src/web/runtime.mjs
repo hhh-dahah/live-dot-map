@@ -18,7 +18,7 @@ const STATUS_LABEL = Object.freeze({
   [SYNC_STATUS.SYNCED]: '已同步',
   [SYNC_STATUS.CONFLICT]: '存在冲突',
   [SYNC_STATUS.ERROR]: '同步错误',
-  [SYNC_STATUS.DEGRADED]: '降级模式',
+  [SYNC_STATUS.DEGRADED]: '仅存本机',
   [SYNC_STATUS.CLOSED]: '已关闭',
 });
 
