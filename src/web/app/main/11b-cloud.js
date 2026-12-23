@@ -1,0 +1,919 @@
+/* ---------- 云端模式（?cloud=<id>）：读取、防抖自动保存、本机暂存、冲突处理 ---------- */
+const LiveDotCloud = (() => {
+  const CLOUD_URL_MAPS = '/cloud/#/maps';
+  const CLOUD_URL_LOGIN = '/cloud/#/login';
+  const DRAFT_PREFIX = 'ldm-cloud-draft:v1:';
+  const SAVE_DEBOUNCE_MS = 800;
+  const KEEPALIVE_MAX_BYTES = 60 * 1024;
+  const CLOUD_ID_PARAM = new URLSearchParams(location.search).get('cloud');
+  const ENTRY_MAP_ID = typeof CLOUD_ID_PARAM === 'string' ? CLOUD_ID_PARAM.trim() : '';
+
+  const state = {
+    entry: ENTRY_MAP_ID.length > 0,
+    active: false,
+    userId: '',
+    username: '',
+    mapId: ENTRY_MAP_ID,
+    title: '',
+    version: 0,
+    cloudUpdatedAt: '',
+    status: 'loading', // loading | saved | saving | dirty | offline | auth | conflict | error | notfound
+    detail: '',
+    halted: '',        // '' | 'conflict' | 'auth' | 'fatal'
+    inFlight: false,
+    saveTimer: 0,
+    dirtySeq: 0,
+    savedSeq: 0,
+    lastSavedHash: '',
+    currentConflictDoc: null,
+    listenersBound: false,
+    barDismissedKey: '',
+    barEl: null,
+    modalEl: null,
+    renameInFlight: false,
+  };
+
+  function safeNextPath(raw){
+    const fallback = CLOUD_URL_MAPS;
+    if (typeof raw !== 'string') return fallback;
+    const val = raw.trim();
+    if (!val || val.startsWith('//') || /[\\\u0000-\u001f\u007f]/.test(val)) return fallback;
+    try{
+      const parsed = new URL(val, location.origin);
+      if (parsed.origin !== location.origin) return fallback;
+      const p = parsed.pathname;
+      if (p === '/app.html' || p === '/cloud/' || p.startsWith('/cloud/')){
+        return parsed.pathname + parsed.search + parsed.hash;
+      }
+      return fallback;
+    }catch{
+      return fallback;
+    }
+  }
+
+  function currentNextUrl(){
+    return safeNextPath(location.pathname + location.search + location.hash);
+  }
+
+  function loginUrl(nextRaw){
+    const next = safeNextPath(nextRaw ?? currentNextUrl());
+    return `${CLOUD_URL_LOGIN}?next=${encodeURIComponent(next)}`;
+  }
+
+  function goTo(url){
+    location.assign(url);
+  }
+
+  function draftKeyFor(userId, mapId){
+    return `${DRAFT_PREFIX}${encodeURIComponent(String(userId))}:${encodeURIComponent(String(mapId))}`;
+  }
+
+  function readDraft(userId, mapId){
+    if (!userId || !mapId) return null;
+    try{
+      const raw = localStorage.getItem(draftKeyFor(userId, mapId));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || !parsed.document || typeof parsed.document !== 'object') return null;
+      return parsed;
+    }catch{
+      return null;
+    }
+  }
+
+  function writeDraft(doc, override){
+    if (!state.userId || !state.mapId || !doc || typeof doc !== 'object') return false;
+    try{
+      const payload = {
+        userId: state.userId,
+        mapId: state.mapId,
+        title: override?.title ?? state.title ?? doc.name ?? '未命名地图',
+        baseVersion: Number.isInteger(override?.baseVersion) ? override.baseVersion : state.version,
+        cloudUpdatedAt: override?.cloudUpdatedAt ?? state.cloudUpdatedAt ?? '',
+        savedAt: new Date().toISOString(),
+        document: doc,
+      };
+      localStorage.setItem(draftKeyFor(state.userId, state.mapId), JSON.stringify(payload));
+      return true;
+    }catch{
+      return false;
+    }
+  }
+
+  function clearDraft(userId = state.userId, mapId = state.mapId){
+    if (!userId || !mapId) return;
+    try{ localStorage.removeItem(draftKeyFor(userId, mapId)); }catch{}
+  }
+
+  function clearCloudDrafts(userId){
+    try{
+      const prefix = userId ? `${DRAFT_PREFIX}${encodeURIComponent(String(userId))}:` : DRAFT_PREFIX;
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i++){
+        const k = localStorage.key(i);
+        if (k && k.startsWith(prefix)) keys.push(k);
+      }
+      for (const k of keys) localStorage.removeItem(k);
+      return keys.length;
+    }catch{
+      return 0;
+    }
+  }
+
+  /* 语义规范化比较：忽略每次保存都会刷新的时间戳/revision，避免误判未保存差异 */
+  function semanticKey(doc){
+    if (!doc || typeof doc !== 'object') return '';
+    try{
+      const stripMeta = obj => {
+        if (!obj || typeof obj !== 'object') return obj;
+        if (Array.isArray(obj)) return obj.map(stripMeta);
+        const out = {};
+        for (const k of Object.keys(obj).sort()){
+          if (k === 'updatedAt' || k === 'createdAt' || k === 'updatedRevision' || k === 'revision') continue;
+          out[k] = stripMeta(obj[k]);
+        }
+        return out;
+      };
+      return JSON.stringify(stripMeta(doc));
+    }catch{
+      return '';
+    }
+  }
+
+  function extractErrorMessage(body, fallback){
+    const msg = body?.error?.message;
+    if (typeof msg === 'string' && msg.trim()) return msg.trim().slice(0, 200);
+    return fallback;
+  }
+
+  function extractErrorCode(body){
+    const code = body?.error?.code;
+    return typeof code === 'string' ? code : '';
+  }
+
+  async function apiFetch(path, options = {}){
+    const method = (options.method || 'GET').toUpperCase();
+    const headers = { Accept: 'application/json' };
+    if (method !== 'GET') headers['X-LDM-Request'] = '1';
+    let body;
+    if (options.body !== undefined){
+      headers['Content-Type'] = 'application/json';
+      body = JSON.stringify(options.body);
+    }
+    const resp = await fetch(path, {
+      method,
+      headers,
+      body,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      keepalive: Boolean(options.keepalive),
+    });
+    let json = null;
+    if (resp.status !== 204){
+      const text = await resp.text().catch(() => '');
+      if (text){
+        try{ json = JSON.parse(text); }catch{ json = null; }
+      }
+    }
+    return { ok: resp.ok, status: resp.status, body: json };
+  }
+
+  function hasUnsavedChanges(){
+    if (!state.active) return false;
+    return state.dirtySeq > state.savedSeq || state.inFlight || state.saveTimer !== 0 || state.status === 'conflict' || state.status === 'auth' || state.status === 'offline' || state.status === 'error';
+  }
+
+  function ensureStatusElements(){
+    let dot = $('#sync-dot');
+    if (!dot){
+      dot = document.createElement('button');
+      dot.id = 'sync-dot';
+      dot.type = 'button';
+      dot.setAttribute('aria-label', '查看连接状态');
+      dot.style.cssText = 'width:8px;height:8px;border-radius:50%;flex:none';
+      dot.addEventListener('click', () => {
+        if (state.entry){ onStatusDotClick(); return; }
+        if (!window.LiveDotUI?.openStatus?.()) toast(dot.title || '连接状态');
+      });
+      $('#project-pill')?.insertBefore(dot, $('#proj-menu-btn'));
+    }
+    let label = $('#sync-label');
+    if (!label){
+      label = document.createElement('span');
+      label.id = 'sync-label';
+      label.style.cssText = 'font-size:11px;color:var(--muted);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+      $('#project-pill')?.insertBefore(label, $('#proj-menu-btn'));
+    }
+    return { dot, label };
+  }
+
+  const STATUS_META = {
+    loading:  ['var(--warn)',    '读取中'],
+    saved:    ['var(--success)', '已保存'],
+    saving:   ['var(--warn)',    '保存中'],
+    dirty:    ['var(--warn)',    '未保存'],
+    offline:  ['var(--danger)',  '未保存'],
+    auth:     ['var(--danger)',  '需要重新登录'],
+    conflict: ['var(--danger)',  '有冲突'],
+    error:    ['var(--danger)',  '未保存'],
+    notfound: ['var(--danger)',  '未找到'],
+  };
+
+  function setCloudStatus(nextStatus, detail = ''){
+    state.status = nextStatus;
+    state.detail = String(detail || '');
+    const { dot, label } = ensureStatusElements();
+    const meta = STATUS_META[nextStatus] || ['var(--warn)', '未知状态'];
+    dot.style.background = meta[0];
+    label.textContent = meta[1];
+    dot.title = state.detail ? `${meta[1]}：${state.detail}` : meta[1];
+    label.title = dot.title;
+    renderCloudBar();
+  }
+
+  function syncBadge(){
+    if (!state.entry) return;
+    setCloudStatus(state.status, state.detail);
+    syncProjectPill();
+  }
+
+  function onStatusDotClick(){
+    if (state.status === 'auth'){
+      goTo(loginUrl());
+      return;
+    }
+    if (state.status === 'offline' || state.status === 'error'){
+      state.barDismissedKey = '';
+      renderCloudBar();
+      void flushSaveNow();
+      return;
+    }
+    if (state.status === 'conflict'){
+      state.barDismissedKey = '';
+      renderCloudBar();
+      return;
+    }
+    toast(state.detail || (STATUS_META[state.status]?.[1] || '云端状态'));
+  }
+
+  function removeCloudBar(){
+    state.barEl?.remove();
+    state.barEl = null;
+  }
+
+  function makeBarButton(text, cls, onClick){
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = cls;
+    btn.textContent = text;
+    btn.addEventListener('click', onClick);
+    return btn;
+  }
+
+  function renderCloudBar(){
+    const st = state.status;
+    if (st === 'saved' || st === 'saving' || st === 'dirty' || st === 'loading' || st === 'notfound'){
+      removeCloudBar();
+      return;
+    }
+    const barKey = `${st}:${state.detail}`;
+    if ((st === 'offline' || st === 'error') && state.barDismissedKey === barKey){
+      removeCloudBar();
+      return;
+    }
+    let bar = state.barEl;
+    if (!bar){
+      bar = document.createElement('div');
+      bar.id = 'cloud-bar';
+      bar.setAttribute('role', 'status');
+      document.body.appendChild(bar);
+      state.barEl = bar;
+    }
+    bar.textContent = '';
+    bar.dataset.state = st;
+
+    const msg = document.createElement('span');
+    msg.className = 'msg';
+    const actions = document.createElement('span');
+    actions.className = 'acts';
+
+    if (st === 'conflict'){
+      msg.textContent = state.detail || '这张地图已在别处更新，自动保存已暂停。';
+      actions.append(
+        makeBarButton('载入云端最新版', 'btn', () => { void resolveLoadLatest(); }),
+        makeBarButton('另存为新云端地图', 'btn primary', () => { void saveAsNewCloudMap(); }),
+      );
+    } else if (st === 'auth'){
+      msg.textContent = state.detail || '登录已过期，当前改动已暂存在本机。';
+      actions.append(
+        makeBarButton('重新登录', 'btn primary', () => goTo(loginUrl())),
+      );
+    } else if (st === 'offline' || st === 'error'){
+      msg.textContent = state.detail || '保存失败，改动已暂存在本机。';
+      actions.append(
+        makeBarButton('重试', 'btn primary', () => {
+          if (state.halted === 'fatal') state.halted = '';
+          void flushSaveNow();
+        }),
+        makeBarButton('×', 'later', () => {
+          state.barDismissedKey = barKey;
+          removeCloudBar();
+        }),
+      );
+      actions.lastChild.setAttribute('aria-label', '关闭提示');
+      actions.lastChild.title = '关闭提示（状态灯仍会保留未保存提醒）';
+    }
+    bar.append(msg, actions);
+  }
+
+  function closeModal(){
+    state.modalEl?.remove();
+    state.modalEl = null;
+  }
+
+  /* 非阻断加载/404/错误提示卡（纯 DOM textContent，绝不拼 innerHTML） */
+  function showStateOverlay({ title, body, actions = [] }){
+    closeModal();
+    const ov = document.createElement('div');
+    ov.className = 'ld-dialog-ov';
+    ov.id = 'cloud-state-overlay';
+    const card = document.createElement('div');
+    card.className = 'ld-dialog';
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.setAttribute('aria-label', title);
+
+    const h = document.createElement('div');
+    h.className = 'ld-dialog-title';
+    h.textContent = title;
+    const p = document.createElement('div');
+    p.className = 'ld-dialog-body';
+    p.textContent = body;
+
+    const actBox = document.createElement('div');
+    actBox.className = 'ld-dialog-actions';
+    for (const act of actions){
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = act.primary ? 'ld-dialog-primary' : 'mdv-btn';
+      btn.textContent = act.label;
+      btn.addEventListener('click', () => {
+        if (act.keepOpen !== true) closeModal();
+        act.onClick?.();
+      });
+      actBox.appendChild(btn);
+    }
+
+    card.append(h, p, actBox);
+    ov.appendChild(card);
+    document.body.appendChild(ov);
+    state.modalEl = ov;
+    (actBox.querySelector('.ld-dialog-primary') || actBox.querySelector('button') || card).focus();
+  }
+
+  function applyCloudDocument(doc, title){
+    // acceptMapDocument 传 'cloud'，不触发单机模式 fallback 状态提示
+    acceptMapDocument(doc, 'cloud');
+    S.name = String(title || S.name || '未命名地图');
+    applyName();
+    state.title = S.name;
+    syncProjectPill();
+  }
+
+  function safeSerializeCurrent(){
+    return serializeForSave();
+  }
+
+  function snapshotDocOnly(doc){
+    return JSON.parse(JSON.stringify(doc));
+  }
+
+  function bindGlobalListeners(){
+    if (state.listenersBound) return;
+    state.listenersBound = true;
+
+    window.addEventListener('online', () => {
+      if (!state.active || state.halted) return;
+      if (state.dirtySeq > state.savedSeq || state.status === 'offline' || state.status === 'error'){
+        void flushSaveNow();
+      }
+    });
+
+    const handleLeaveAttempt = () => {
+      if (!state.active) return;
+      if (state.dirtySeq <= state.savedSeq && !state.inFlight && state.saveTimer === 0) return;
+      if (state.halted === 'conflict' || state.halted === 'auth'){
+        try{ writeDraft(safeSerializeCurrent()); }catch{}
+        return;
+      }
+      let doc;
+      try{ doc = safeSerializeCurrent(); }catch{ return; }
+      // 同步暂存，确保关闭或切后台不会丢改动
+      writeDraft(doc);
+      if (state.inFlight || !navigator.onLine) return;
+      const bodyObj = { baseVersion: state.version, document: doc };
+      const encoded = JSON.stringify(bodyObj);
+      if (new TextEncoder().encode(encoded).byteLength <= KEEPALIVE_MAX_BYTES){
+        const seqAtSend = state.dirtySeq;
+        state.saveTimer && clearTimeout(state.saveTimer);
+        state.saveTimer = 0;
+        fetch(`/api/maps/${encodeURIComponent(state.mapId)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'X-LDM-Request': '1' },
+          body: encoded,
+          credentials: 'same-origin',
+          cache: 'no-store',
+          keepalive: true,
+        }).then(async resp => {
+          if (!resp.ok) return;
+          const json = await resp.json().catch(() => null);
+          if (Number.isInteger(json?.version)) state.version = json.version;
+          if (typeof json?.updatedAt === 'string') state.cloudUpdatedAt = json.updatedAt;
+          if (state.dirtySeq === seqAtSend){
+            state.savedSeq = seqAtSend;
+            state.lastSavedHash = semanticKey(doc);
+            clearDraft();
+            setCloudStatus('saved', `版本 ${state.version}`);
+          }
+        }).catch(() => {});
+      }
+    };
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') handleLeaveAttempt();
+    });
+    window.addEventListener('pagehide', handleLeaveAttempt);
+    window.addEventListener('beforeunload', ev => {
+      if (!state.active) return;
+      if (hasUnsavedChanges()){
+        try{ writeDraft(safeSerializeCurrent()); }catch{}
+        ev.preventDefault();
+        ev.returnValue = '';
+      }
+    });
+  }
+
+  function scheduleSave(){
+    if (!state.active) return;
+    if (state.halted === 'conflict'){
+      state.dirtySeq += 1;
+      try{ writeDraft(safeSerializeCurrent()); }catch{}
+      setCloudStatus('conflict', state.detail || '这张地图已在别处更新，自动保存已暂停。');
+      return;
+    }
+    if (state.halted === 'auth'){
+      state.dirtySeq += 1;
+      try{ writeDraft(safeSerializeCurrent()); }catch{}
+      setCloudStatus('auth', state.detail || '登录已过期，当前改动已暂存在本机。');
+      return;
+    }
+    state.dirtySeq += 1;
+    clearTimeout(state.saveTimer);
+    state.saveTimer = setTimeout(() => {
+      state.saveTimer = 0;
+      void flushSaveNow();
+    }, SAVE_DEBOUNCE_MS);
+    if (!state.inFlight) setCloudStatus('dirty', '等待自动保存');
+  }
+
+  async function flushSaveNow(){
+    if (!state.active) return;
+    if (state.halted === 'conflict' || state.halted === 'auth') return;
+    if (state.inFlight) return;
+
+    clearTimeout(state.saveTimer);
+    state.saveTimer = 0;
+
+    let doc;
+    try{
+      doc = snapshotDocOnly(safeSerializeCurrent());
+    }catch(err){
+      setCloudStatus('error', err?.message || '地图序列化失败，未保存');
+      return;
+    }
+
+    const seq = state.dirtySeq;
+    const baseVersion = state.version;
+    state.inFlight = true;
+    setCloudStatus('saving', '正在保存到云端…');
+
+    try{
+      const res = await apiFetch(`/api/maps/${encodeURIComponent(state.mapId)}`, {
+        method: 'PUT',
+        body: { baseVersion, document: doc },
+      });
+
+      if (res.ok){
+        const nextVersion = Number.isInteger(res.body?.version) ? res.body.version : baseVersion + 1;
+        state.version = nextVersion;
+        if (typeof res.body?.updatedAt === 'string') state.cloudUpdatedAt = res.body.updatedAt;
+        // 同步 sourceDocument 里的版本字段，避免下次序列化旧 revision 混乱
+        if (IO.sourceDocument && typeof IO.sourceDocument === 'object'){
+          IO.sourceDocument = snapshotDocOnly(doc);
+          IO.sourceVersion = doc.version;
+        }
+        state.savedSeq = Math.max(state.savedSeq, seq);
+        state.lastSavedHash = semanticKey(doc);
+        state.halted = '';
+        state.barDismissedKey = '';
+
+        // 保存期间又有改动：释放单飞后立即用新版本号再存一次
+        if (state.dirtySeq > state.savedSeq){
+          state.inFlight = false;
+          void flushSaveNow();
+          return;
+        }
+        clearDraft();
+        state.inFlight = false;
+        setCloudStatus('saved', `已保存 · 版本 ${state.version}`);
+        return;
+      }
+
+      if (res.status === 401){
+        writeDraft(doc, { baseVersion });
+        state.halted = 'auth';
+        state.inFlight = false;
+        setCloudStatus('auth', extractErrorMessage(res.body, '登录已过期，当前改动已暂存在本机。'));
+        return;
+      }
+
+      if (res.status === 409 && extractErrorCode(res.body) === 'VERSION_CONFLICT'){
+        writeDraft(doc, { baseVersion });
+        state.halted = 'conflict';
+        state.currentConflictDoc = doc;
+        state.inFlight = false;
+        const curVer = Number.isInteger(res.body?.currentVersion) ? `（云端版本 ${res.body.currentVersion}，当前基准 ${baseVersion}）` : '';
+        setCloudStatus('conflict', `${extractErrorMessage(res.body, '这张地图已在别处更新，自动保存已暂停')}${curVer}`);
+        return;
+      }
+
+      if (res.status === 404){
+        writeDraft(doc, { baseVersion });
+        state.halted = 'fatal';
+        state.inFlight = false;
+        setCloudStatus('error', extractErrorMessage(res.body, '云端地图不存在或无权访问，改动已暂存在本机。'));
+        return;
+      }
+
+      // 413 / 400 / 5xx / 502 等
+      writeDraft(doc, { baseVersion });
+      if (res.status === 413 || res.status === 400) state.halted = 'fatal';
+      state.inFlight = false;
+      const fallbackMsg = res.status >= 500
+        ? `服务器暂时异常（${res.status}），改动已暂存在本机。`
+        : `保存被拒绝（${res.status}），改动已暂存在本机。`;
+      setCloudStatus('error', extractErrorMessage(res.body, fallbackMsg));
+    }catch{
+      writeDraft(doc, { baseVersion });
+      state.inFlight = false;
+      setCloudStatus('offline', '网络异常，改动已暂存在本机，恢复后将自动重试。');
+    }
+  }
+
+  async function resolveLoadLatest(){
+    const ok = await confirmDialog({
+      title: '载入云端最新版？',
+      body: '载入云端最新版会丢弃你当前未保存的本地改动，确定继续吗？',
+      confirmLabel: '丢弃改动并载入最新版',
+      cancelLabel: '取消',
+      danger: true,
+    });
+    if (!ok) return;
+
+    try{
+      const res = await apiFetch(`/api/maps/${encodeURIComponent(state.mapId)}`);
+      if (res.status === 401){
+        setCloudStatus('auth', '登录已过期，请重新登录后再载入最新版。');
+        return;
+      }
+      if (!res.ok || !res.body?.document){
+        toast(extractErrorMessage(res.body, '读取云端最新版失败，请稍后重试。'));
+        return;
+      }
+      state.version = Number(res.body.version) || 1;
+      state.cloudUpdatedAt = String(res.body.updatedAt || '');
+      state.halted = '';
+      state.currentConflictDoc = null;
+      state.barDismissedKey = '';
+      clearTimeout(state.saveTimer);
+      state.saveTimer = 0;
+      clearDraft();
+      applyCloudDocument(res.body.document, res.body.title);
+      state.dirtySeq = 0;
+      state.savedSeq = 0;
+      state.lastSavedHash = semanticKey(res.body.document);
+      setCloudStatus('saved', `已载入云端最新版 · 版本 ${state.version}`);
+      toast('已载入云端最新版');
+    }catch{
+      toast('网络异常，暂时无法读取云端最新版。');
+    }
+  }
+
+  async function saveAsNewCloudMap(){
+    let doc;
+    try{
+      doc = snapshotDocOnly(safeSerializeCurrent());
+    }catch(err){
+      toast('导出当前内容失败：' + (err?.message || '未知错误'));
+      return;
+    }
+    const baseTitle = (state.title || S.name || '未命名地图').trim() || '未命名地图';
+    const suffix = '（副本）';
+    const newTitle = baseTitle.slice(0, Math.max(1, 80 - suffix.length)) + suffix;
+    doc.name = newTitle;
+
+    try{
+      const res = await apiFetch('/api/maps', {
+        method: 'POST',
+        body: { title: newTitle, document: doc },
+      });
+      if (res.status === 401){
+        setCloudStatus('auth', '登录已过期，请重新登录后再另存为新地图。');
+        return;
+      }
+      if (!res.ok || !res.body?.id){
+        const fallback = res.status === 409 ? '云端地图数量已达上限，请先删除不需要的地图。' : '另存为新地图失败，请稍后重试。';
+        const msg = extractErrorMessage(res.body, fallback);
+        setCloudStatus(state.status, msg);
+        toast(msg);
+        return;
+      }
+      // 另存成功后清掉原地图暂存，切到新云端地图
+      clearDraft();
+      state.dirtySeq = 0;
+      state.savedSeq = 0;
+      state.halted = '';
+      toast('已另存为新云端地图');
+      goTo(`/app.html?cloud=${encodeURIComponent(res.body.id)}`);
+    }catch{
+      toast('网络异常，另存为新地图失败。');
+    }
+  }
+
+  async function rename(newTitle){
+    if (!state.active || !state.mapId) return;
+    const trimmed = String(newTitle || '').trim().slice(0, 80);
+    if (!trimmed) return;
+    state.title = trimmed;
+    if (state.renameInFlight) return;
+    state.renameInFlight = true;
+    try{
+      const res = await apiFetch(`/api/maps/${encodeURIComponent(state.mapId)}`, {
+        method: 'PATCH',
+        body: { title: trimmed },
+      });
+      if (res.status === 401){
+        state.halted = 'auth';
+        setCloudStatus('auth', '登录已过期，标题修改尚未同步到列表。');
+        return;
+      }
+      if (!res.ok){
+        toast(extractErrorMessage(res.body, '重命名同步失败，请稍后重试。'));
+        return;
+      }
+      if (typeof res.body?.title === 'string'){
+        state.title = res.body.title;
+        S.name = res.body.title;
+        applyName();
+      }
+      if (typeof res.body?.updatedAt === 'string') state.cloudUpdatedAt = res.body.updatedAt;
+    }catch{
+      toast('网络异常，标题修改将在恢复后重试保存。');
+    }finally{
+      state.renameInFlight = false;
+    }
+  }
+
+  function promptDraftRestore(draft, cloudDoc, cloudTitle, cloudVersion){
+    const savedTime = draft.savedAt ? String(draft.savedAt).replace('T', ' ').slice(0, 19) + ' UTC' : '未知时间';
+    showStateOverlay({
+      title: '发现未保存的本机暂存',
+      body: `本机有一份更新的暂存内容（暂存时间：${savedTime}，基准版本：${draft.baseVersion}，云端当前版本：${cloudVersion}）。\n\n是否恢复这份暂存内容？选“丢弃暂存”将保留云端内容。`,
+      actions: [
+        {
+          label: '丢弃暂存',
+          onClick(){
+            clearDraft();
+            setCloudStatus('saved', `已加载云端地图 · 版本 ${state.version}`);
+            toast('已丢弃本机暂存');
+          },
+        },
+        {
+          label: '恢复暂存改动',
+          primary: true,
+          onClick(){
+            applyCloudDocument(draft.document, draft.title || cloudTitle);
+            state.dirtySeq = 1;
+            state.savedSeq = 0;
+            setCloudStatus('dirty', '已恢复本机暂存，正在同步…');
+            void flushSaveNow();
+          },
+        },
+      ],
+    });
+  }
+
+  async function boot(){
+    if (!state.entry) return;
+    bindGlobalListeners();
+    setCloudStatus('loading', '正在验证登录状态…');
+    syncProjectPill();
+
+    // 1. 检查登录状态
+    let meRes;
+    try{
+      meRes = await apiFetch('/api/auth/me');
+    }catch{
+      setCloudStatus('offline', '无法连接服务器，请检查网络后重试。');
+      showStateOverlay({
+        title: '无法连接服务器',
+        body: '暂时无法验证登录状态，请检查网络后重试。',
+        actions: [
+          { label: '返回云端地图', onClick: () => goTo(CLOUD_URL_MAPS) },
+          { label: '重试', primary: true, onClick: () => { void boot(); } },
+        ],
+      });
+      return;
+    }
+
+    if (meRes.status === 401){
+      goTo(loginUrl());
+      return;
+    }
+    if (!meRes.ok || !meRes.body?.id){
+      setCloudStatus('error', extractErrorMessage(meRes.body, '无法验证登录状态。'));
+      showStateOverlay({
+        title: '登录状态检查失败',
+        body: extractErrorMessage(meRes.body, '服务器暂时异常，请稍后重试。'),
+        actions: [
+          { label: '返回云端地图', onClick: () => goTo(CLOUD_URL_MAPS) },
+          { label: '重试', primary: true, onClick: () => { void boot(); } },
+        ],
+      });
+      return;
+    }
+
+    state.userId = String(meRes.body.id);
+    state.username = String(meRes.body.username || '');
+
+    // 2. 读取云端地图
+    setCloudStatus('loading', '正在读取云端地图…');
+    let mapRes;
+    try{
+      mapRes = await apiFetch(`/api/maps/${encodeURIComponent(state.mapId)}`);
+    }catch{
+      setCloudStatus('offline', '网络异常，无法读取云端地图。');
+      showStateOverlay({
+        title: '读取地图失败',
+        body: '网络异常，无法读取云端地图，请重试。',
+        actions: [
+          { label: '返回云端地图', onClick: () => goTo(CLOUD_URL_MAPS) },
+          { label: '重试', primary: true, onClick: () => { void boot(); } },
+        ],
+      });
+      return;
+    }
+
+    if (mapRes.status === 401){
+      goTo(loginUrl());
+      return;
+    }
+    if (mapRes.status === 404){
+      setCloudStatus('notfound', '地图不存在或无权访问');
+      showStateOverlay({
+        title: '地图不存在',
+        body: extractErrorMessage(mapRes.body, '找不到这张云端地图，可能已被删除或你没有访问权限。'),
+        actions: [
+          { label: '返回云端地图列表', primary: true, onClick: () => goTo(CLOUD_URL_MAPS) },
+        ],
+      });
+      return;
+    }
+    if (!mapRes.ok || !mapRes.body?.document){
+      const msg = extractErrorMessage(mapRes.body, '读取云端地图失败，请稍后重试。');
+      setCloudStatus('error', msg);
+      showStateOverlay({
+        title: '读取地图失败',
+        body: msg,
+        actions: [
+          { label: '返回云端地图', onClick: () => goTo(CLOUD_URL_MAPS) },
+          { label: '重试', primary: true, onClick: () => { void boot(); } },
+        ],
+      });
+      return;
+    }
+
+    const cloudData = mapRes.body;
+    const cloudVersion = Number(cloudData.version) || 1;
+    const cloudTitle = String(cloudData.title || '未命名地图');
+    const cloudUpdatedAt = String(cloudData.updatedAt || '');
+    const cloudDoc = cloudData.document;
+
+    state.mapId = String(cloudData.id || state.mapId);
+    state.title = cloudTitle;
+    state.version = cloudVersion;
+    state.cloudUpdatedAt = cloudUpdatedAt;
+    state.halted = '';
+    state.dirtySeq = 0;
+    state.savedSeq = 0;
+    state.lastSavedHash = semanticKey(cloudDoc);
+
+    const activateWithDoc = (doc, title, onSuccess) => {
+      try{
+        applyCloudDocument(doc, title);
+      }catch(err){
+        state.active = false;
+        const msg = err?.message ? `地图数据无法加载：${err.message}` : '地图数据格式异常，无法加载。';
+        setCloudStatus('error', msg);
+        showStateOverlay({
+          title: '地图无法加载',
+          body: msg,
+          actions: [
+            { label: '返回云端地图列表', onClick: () => goTo(CLOUD_URL_MAPS) },
+            { label: '重试', primary: true, onClick: () => { void boot(); } },
+          ],
+        });
+        return false;
+      }
+      state.active = true;
+      onSuccess?.();
+      return true;
+    };
+
+    // 3. 检查本机暂存
+    const draft = readDraft(state.userId, state.mapId);
+    if (draft){
+      const sameContent = semanticKey(draft.document) === state.lastSavedHash;
+      if (sameContent){
+        clearDraft();
+        activateWithDoc(cloudDoc, cloudTitle, () => {
+          setCloudStatus('saved', `已加载云端地图 · 版本 ${state.version}`);
+        });
+        return;
+      }
+      const draftBase = Number(draft.baseVersion);
+      const draftNewerTime = !cloudUpdatedAt || !draft.savedAt || Date.parse(draft.savedAt) >= Date.parse(cloudUpdatedAt);
+      if (Number.isInteger(draftBase) && draftBase < cloudVersion){
+        // 暂存的基准版本落后于云端：按冲突处理，载入暂存并暂停自动保存，让用户选择
+        state.halted = 'conflict';
+        state.currentConflictDoc = draft.document;
+        activateWithDoc(draft.document, draft.title || cloudTitle, () => {
+          setCloudStatus('conflict', `本机暂存基于版本 ${draftBase}，云端已更新到版本 ${cloudVersion}，自动保存已暂停。`);
+        });
+        return;
+      }
+      if (!Number.isInteger(draftBase) || draftBase > cloudVersion){
+        state.halted = 'conflict';
+        state.currentConflictDoc = draft.document;
+        activateWithDoc(draft.document, draft.title || cloudTitle, () => {
+          setCloudStatus('conflict', `本机暂存版本（${draft.baseVersion ?? '?'}）与云端（${cloudVersion}）不一致，自动保存已暂停。`);
+        });
+        return;
+      }
+      if (draftNewerTime){
+        // 基准版本一致且内容不同：先显示云端版本，弹框让用户选恢复或丢弃，不自动覆盖
+        activateWithDoc(cloudDoc, cloudTitle, () => {
+          setCloudStatus('dirty', '发现本机未保存暂存，等待你确认');
+          promptDraftRestore(draft, cloudDoc, cloudTitle, cloudVersion);
+        });
+        return;
+      }
+      // 即使暂存时间较早，只要与云端不同也不静默覆盖，仍让用户决定
+      activateWithDoc(cloudDoc, cloudTitle, () => {
+        setCloudStatus('dirty', '发现本机暂存，等待你确认');
+        promptDraftRestore(draft, cloudDoc, cloudTitle, cloudVersion);
+      });
+      return;
+    }
+
+    activateWithDoc(cloudDoc, cloudTitle, () => {
+      setCloudStatus('saved', `已加载云端地图 · 版本 ${state.version}`);
+    });
+  }
+
+  return {
+    get active(){ return state.active; },
+    get status(){ return state.status; },
+    get userId(){ return state.userId; },
+    get username(){ return state.username; },
+    get mapId(){ return state.mapId; },
+    get title(){ return state.title; },
+    get version(){ return state.version; },
+    mapsUrl: CLOUD_URL_MAPS,
+    isCloudEntry: () => state.entry,
+    safeNextPath,
+    loginUrl,
+    draftKeyFor,
+    clearCloudDrafts,
+    boot,
+    scheduleSave,
+    flushSaveNow,
+    syncBadge,
+    rename,
+    saveAsNew: saveAsNewCloudMap,
+    loadLatest: resolveLoadLatest,
+    hasUnsavedChanges,
+    goToMaps: () => goTo(CLOUD_URL_MAPS),
+  };
+})();
+window.LiveDotCloud = LiveDotCloud;

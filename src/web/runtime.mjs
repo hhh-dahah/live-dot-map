@@ -156,9 +156,15 @@ function installErrorReporting(sync, badge) {
   };
 }
 
+function isCloudMode() {
+  try { return Boolean(new URL(globalThis.location?.href ?? '').searchParams.get('cloud')?.trim()); }
+  catch { return false; }
+}
+
 export function installWebRuntime(options = {}) {
   if (globalThis.__DOTMAP_V2?.version === 2) return globalThis.__DOTMAP_V2;
-  const bridgeUrl = parseBridgeUrl(options);
+  const cloudMode = isCloudMode();
+  const bridgeUrl = cloudMode ? null : parseBridgeUrl(options);
   const sync = createSyncController({
     ...options,
     bridgeUrl,
@@ -166,7 +172,7 @@ export function installWebRuntime(options = {}) {
     hasFileSystemAccess: options.hasFileSystemAccess ?? ('showDirectoryPicker' in globalThis),
   });
   const document = getGlobal('document');
-  const badge = options.badge === false || globalThis.LiveDotBridge ? null : makeBadge(document);
+  const badge = options.badge === false || cloudMode || globalThis.LiveDotBridge ? null : makeBadge(document);
   updateBadge(badge, sync.state);
   const timers = new Set();
   let closed = false;
@@ -242,7 +248,7 @@ export function installWebRuntime(options = {}) {
   sync.on('status', () => updateBadge(badge, sync.state));
   sync.on('error', () => updateBadge(badge, sync.state));
   sync.on('conflict', () => updateBadge(badge, sync.state));
-  sync.installCloseWarning(globalThis);
+  if (!cloudMode) sync.installCloseWarning(globalThis);
   const removeErrorReporting = installErrorReporting(sync, badge);
   if (document?.addEventListener) document.addEventListener('dotmap:state-changed', (event) => markDirty(event?.detail?.reason ?? 'event'));
 

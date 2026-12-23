@@ -1,5 +1,9 @@
 async function newBlankMap(){
   if (IO.readOnly){ warnReadOnly(); return; }
+  if (window.LiveDotCloud?.active){
+    toast('云端模式下请在地图列表页新建地图，或从菜单“另存为新云端地图”');
+    return;
+  }
   const bridge = window.LiveDotBridge;
   if (bridge?.active && typeof bridge.createMap === 'function'){
     // 桥模式：前端 createMap 是两步——服务端 /maps/create 只建图不写指针，随后前端调 /maps/switch 完成切换并重载画布。
@@ -149,7 +153,7 @@ function acceptMapDocument(document, source='import'){
   if (prepared.document.view) applyView(); else fitView();
   syncBadge();
   if (prepared.readOnly) queueMicrotask(() => window.LiveDotApp?.setStatus('fallback', `这个文件版本太新，只能看不能改`));
-  else if (source !== 'bridge') queueMicrotask(() => window.LiveDotApp?.setStatus('fallback', '改动暂时只存在浏览器里 · 双击桌面上的「活点地图」图标打开，Agent 才能看到'));
+  else if (source !== 'bridge' && source !== 'cloud') queueMicrotask(() => window.LiveDotApp?.setStatus('fallback', '改动暂时只存在浏览器里 · 双击桌面上的「活点地图」图标打开，Agent 才能看到'));
   return prepared;
 }
 /* 同步状态点:灰=演示模式,黄=保存中,绿=已同步 */
@@ -170,9 +174,10 @@ function syncBadge(){
     dot.addEventListener('click', () => { if (!window.LiveDotUI?.openStatus?.()) toast(dot.title || '连接状态'); });
     $('#project-pill').insertBefore(dot, $('#proj-menu-btn'));
   }
-  // 桥接模式下灯色与提示由 setStatus 全权管理,这里只兜底无桥(纯文件)模式,
-  // 否则 IO 状态会把断线红灯覆盖回绿色。
-  if (!window.LiveDotBridge?.active){
+  // 云端模式与桥接模式各自接管状态灯，纯文件模式由 IO 状态兜底
+  if (window.LiveDotCloud?.isCloudEntry?.()){
+    window.LiveDotCloud.syncBadge();
+  } else if (!window.LiveDotBridge?.active){
     dot.style.background = IO.readOnly ? 'var(--pending)' : (!IO.mapFile ? 'var(--border)' : (IO.saveTimer ? 'var(--note-border)' : 'var(--success)'));
     dot.title = (IO.readOnly ? `未知 schema version ${IO.sourceVersion}，只读浏览` : (!IO.mapFile ? '未选择项目，改动不会保存' : (IO.saveTimer ? '保存中…' : '已保存'))) + agentActivityLine();
   }

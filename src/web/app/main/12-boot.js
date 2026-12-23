@@ -33,11 +33,13 @@ function showGuide(manual){
     </div>
     ${hasFS ? `<button data-g="open" style="${GUIDE_BTN};border-color:var(--accent);font-weight:600">📁 选择项目<span style="display:block;font-size:12px;color:var(--muted);font-weight:400;margin-top:3px">改动自动存进项目，Agent 与你读写同一张地图</span></button>` : ''}
     <button data-g="demo" style="${GUIDE_BTN}">🗺️ 先看看演示地图<span style="display:block;font-size:12px;color:var(--muted);margin-top:3px">内置示例，随便点随便改，不碰你的文件</span></button>
+    <button data-g="cloud" style="${GUIDE_BTN}">☁️ 登录 / 云端地图<span style="display:block;font-size:12px;color:var(--muted);margin-top:3px">登录后把地图保存在服务器，换设备也能继续编辑</span></button>
     <button data-g="tut" style="${GUIDE_BTN}">🎓 三分钟上手<span style="display:block;font-size:12px;color:var(--muted);margin-top:3px">画布操作、状态规则、Agent 接入各一句话</span></button>
-    <div style="color:var(--muted);font-size:12px;margin-top:16px;line-height:1.6">本地优先：文件都在你自己的文件夹里，不上传任何服务器。</div>
+    <div style="color:var(--muted);font-size:12px;margin-top:16px;line-height:1.6">本地模式下文件都在你自己的文件夹里，不上传；云端地图会保存在服务器。</div>
   `, 480);
   const seen = () => { try{ localStorage.setItem('dotmap-guide-seen','1'); }catch{} };
   ov.querySelector('[data-g="demo"]').onclick = () => { seen(); ov.remove(); };
+  ov.querySelector('[data-g="cloud"]').onclick = () => { seen(); ov.remove(); location.assign('/cloud/#/maps'); };
   ov.querySelector('[data-g="tut"]').onclick = () => { seen(); ov.remove(); showTutorial(); };
   const b = ov.querySelector('[data-g="open"]');
   if (b) b.onclick = () => { seen(); ov.remove(); openProjectFolder(); };
@@ -99,6 +101,25 @@ async function showFirstMapGuide(){
   // 第三入口：看看简单示例
   const demoBtn = makeChoice('demo', '看看简单示例', '只加载内置示例，不读取你的项目文件');
   demoBtn.onclick = () => { seen(); close(); loadDemoMap(); };
+  // 独立底部入口：登录 / 云端地图（不影响前三项 data-first-choice 顺序）
+  let cloudWrap = ov.querySelector('#first-guide-cloud');
+  if (!cloudWrap){
+    cloudWrap = document.createElement('div');
+    cloudWrap.id = 'first-guide-cloud';
+    choices.parentElement?.appendChild(cloudWrap);
+  }
+  cloudWrap.textContent = '';
+  const cloudLink = document.createElement('a');
+  cloudLink.className = 'choice';
+  cloudLink.href = '/cloud/#/maps';
+  cloudLink.dataset.cloudEntry = '1';
+  const cloudStrong = document.createElement('strong');
+  cloudStrong.textContent = '登录 / 云端地图';
+  const cloudSpan = document.createElement('span');
+  cloudSpan.textContent = '登录后把地图保存在服务器，换设备也能继续';
+  cloudLink.append(cloudStrong, cloudSpan);
+  cloudLink.addEventListener('click', () => { seen(); });
+  cloudWrap.appendChild(cloudLink);
 }
 function loadDemoMap(){
   IO.sourceDocument = null; IO.sourceVersion = null; IO.readOnly = false; IO.mapFile = null; IO.mapId = null;
@@ -159,17 +180,22 @@ if (q.get('stress')){
 }
 render();
 fitView();
-if (q.get('from') === 'agent'){
-  agentWork('正在建立地图…', () => { render(); }, 1400);
-}
-boot().then(() => { // 首次使用且未自动连上项目文件夹时,显示新手引导
-  // 没有地图时只显示三个明确入口；选择过任意入口后不再打扰（dotmap-guide-seen 去重）。
-  let guideSeen = false;
-  try { guideSeen = localStorage.getItem('dotmap-guide-seen') === '1'; } catch { /* 隐私模式 */ }
-  if (!guideSeen && !window.LiveDotBridge?.active && !IO.mapFile && !q.get('blank') && !q.get('empty') && !q.get('demo') && !q.get('stress') && q.get('from') !== 'agent' && S.nodes.length === 0){
-    void showFirstMapGuide();
+if (window.LiveDotCloud?.isCloudEntry?.()){
+  // 云端模式：只走云端读取与自动保存，不连本地桥、不轮询本地文件、不弹首次引导
+  void window.LiveDotCloud.boot();
+} else {
+  if (q.get('from') === 'agent'){
+    agentWork('正在建立地图…', () => { render(); }, 1400);
   }
-});
+  boot().then(() => { // 首次使用且未自动连上项目文件夹时,显示新手引导
+    // 没有地图时只显示三个明确入口；选择过任意入口后不再打扰（dotmap-guide-seen 去重）。
+    let guideSeen = false;
+    try { guideSeen = localStorage.getItem('dotmap-guide-seen') === '1'; } catch { /* 隐私模式 */ }
+    if (!guideSeen && !window.LiveDotBridge?.active && !IO.mapFile && !q.get('blank') && !q.get('empty') && !q.get('demo') && !q.get('stress') && q.get('from') !== 'agent' && S.nodes.length === 0){
+      void showFirstMapGuide();
+    }
+  });
+}
 
 /* ---------- 连接状态弹窗(T9:正常/断线两态,文案定稿见 8-20 讨论 T9) ---------- */
 const LiveDotUI = (() => {
@@ -227,6 +253,7 @@ const LiveDotUI = (() => {
   }
 
   function onStatusChange(state){
+    if (window.LiveDotCloud?.isCloudEntry?.()) return;
     current = state;
     if (ONLINE.has(state)){ episodeOpen = false; close(); return; }
     // 无桥直开文件 = 单机模式,仅首次提示;有桥时的 fallback(导入旧文件等)不弹。

@@ -23,6 +23,12 @@ function currentProjectName(){
 }
 function syncProjectPill(){
   const el = $('#proj-folder-name'); if (!el) return;
+  if (window.LiveDotCloud?.isCloudEntry?.()){
+    el.textContent = '云端';
+    el.classList.remove('empty');
+    el.title = window.LiveDotCloud.username ? `云端账号：${window.LiveDotCloud.username}` : '云端地图';
+    return;
+  }
   const name = currentProjectName();
   el.textContent = name || '未选择项目';
   el.classList.toggle('empty', !name);
@@ -36,6 +42,19 @@ function popoverItem(label, sub, fn){
   return b;
 }
 function openCompactNavMenu(x, y){
+  if (window.LiveDotCloud?.isCloudEntry?.()){
+    const mapName = $('#proj-name')?.textContent || '云端地图';
+    openMenu([
+      {head: window.LiveDotCloud.username ? `云端 · ${window.LiveDotCloud.username}` : '云端模式'},
+      {id:'nav-cloud-maps', icon:I.route || '🗺️', label:'返回云端地图列表', fn(){ window.LiveDotCloud.goToMaps(); }},
+      ...(window.LiveDotCloud.active ? [{id:'nav-cloud-saveas', icon:I.save || '💾', label:'另存为新云端地图', fn(){ void window.LiveDotCloud.saveAsNew(); }}] : []),
+      {id:'nav-map', icon:I.route || '🗺️', label:`地图: ${mapName}`, fn(){ void openMapPopover(); }},
+      {sep:true},
+      {id:'nav-settings', icon:I.gear || '⚙️', label:'设置中心', fn(){ void openSettingsSpace('archive'); }},
+      {id:'nav-guide', icon:'？', label:'新手引导', fn(){ showGuide(true); }}
+    ], x, y);
+    return;
+  }
   const folderName = $('#proj-folder-name')?.textContent || '项目文件夹';
   const mapName = $('#proj-name')?.textContent || '地图';
   openMenu([
@@ -61,6 +80,21 @@ $('#proj-btn').onclick = ev => {
 async function openProjectPopover(){
   if (popover.classList.contains('on') && popoverKind === 'project'){ closePopover(); return; }
   popoverKind = 'project';
+  if (window.LiveDotCloud?.isCloudEntry?.()){
+    popover.textContent = '';
+    const list = document.createElement('div'); list.className = 'plist';
+    const head = document.createElement('div'); head.className = 'phead';
+    head.textContent = window.LiveDotCloud.username ? `云端 · ${window.LiveDotCloud.username}` : '云端模式';
+    list.appendChild(head);
+    list.appendChild(popoverItem('返回云端地图列表', '', () => window.LiveDotCloud.goToMaps()));
+    if (window.LiveDotCloud.active){
+      list.appendChild(popoverItem('另存为新云端地图', '', () => { void window.LiveDotCloud.saveAsNew(); }));
+    }
+    popover.appendChild(list);
+    popover.classList.add('on');
+    placePopover($('#proj-btn'), 220);
+    return;
+  }
   popover.innerHTML = '<input class="pop-search" id="pop-search" placeholder="搜索项目" autocomplete="off"><div class="plist" id="pop-list"></div>';
   popover.classList.add('on');
   placePopover($('#proj-btn'), 340);
@@ -97,6 +131,9 @@ async function openProjectPopover(){
         else if (hasFS) openProjectFolder();
         else toast('连接项目需要 Chrome 或 Edge；也可以导出 map.json 交给 Agent。');
       }));
+    if (!bridge?.active && !IO.mapFile){
+      listEl.appendChild(popoverItem('登录 / 云端地图', '打开云端地图列表', () => { location.assign('/cloud/#/maps'); }));
+    }
   };
   renderList('');
   $('#pop-search').oninput = ev => renderList(ev.target.value);
@@ -108,6 +145,24 @@ async function openMapPopover(){
   popoverKind = 'map';
   popover.innerHTML = '';
   const list = document.createElement('div'); list.className = 'plist';
+  if (window.LiveDotCloud?.isCloudEntry?.()){
+    const head = document.createElement('div'); head.className = 'phead'; head.textContent = '云端地图';
+    list.appendChild(head);
+    const cur = popoverItem(window.LiveDotCloud.title || S.name || '未命名地图', window.LiveDotCloud.version ? `版本 ${window.LiveDotCloud.version}` : '', null);
+    cur.classList.add('cur'); cur.style.cursor = 'default';
+    list.appendChild(cur);
+    const sep = document.createElement('div'); sep.className = 'psep'; list.appendChild(sep);
+    list.appendChild(popoverItem('返回云端地图列表', '', () => window.LiveDotCloud.goToMaps()));
+    if (window.LiveDotCloud.active){
+      list.appendChild(popoverItem('重命名地图…', '', () => renameMap()));
+      list.appendChild(popoverItem('另存为新云端地图', '', () => { void window.LiveDotCloud.saveAsNew(); }));
+    }
+    list.appendChild(popoverItem('仅导出拓扑 (.json)', 'Ctrl+S', () => exportMap()));
+    popover.appendChild(list);
+    popover.classList.add('on');
+    placePopover($('#map-btn'), 280);
+    return;
+  }
   const head = document.createElement('div'); head.className = 'phead'; head.textContent = '当前项目的地图';
   list.appendChild(head);
   popover.appendChild(list);
@@ -141,6 +196,10 @@ async function openMapPopover(){
   list.appendChild(popoverItem('导出记忆包 (.zip)', '含文档与附件', () => void exportMemoryPack()));
   list.appendChild(popoverItem('仅导出拓扑 (.json)', 'Ctrl+S', () => exportMap()));
   list.appendChild(popoverItem('导入地图 (.zip / .json)…', '', () => importMapAny()));
+  if (!bridge?.active && !IO.mapFile){
+    const sepCloud = document.createElement('div'); sepCloud.className = 'psep'; list.appendChild(sepCloud);
+    list.appendChild(popoverItem('登录 / 云端地图', '把地图保存到服务器', () => { location.assign('/cloud/#/maps'); }));
+  }
 }
 async function pickProjectFlow(){
   if (!window.LiveDotBridge?.active) return;

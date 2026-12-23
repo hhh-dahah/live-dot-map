@@ -123,6 +123,10 @@ async function writeMapNow(){
 function scheduleSave(){
   if (IO.silent) return;
   if (IO.readOnly){ warnReadOnly(); queueReadOnlyRestore(); return; }
+  if (window.LiveDotCloud?.active){
+    window.LiveDotCloud.scheduleSave();
+    return;
+  }
   if (!IO.mapFile){
     // 演示模式:首次编辑提醒改动不落盘,连文件夹或导出才能保存
     if (!IO.demoHinted){ IO.demoHinted = true; toast('未选择项目：改动只留在本页，选择项目后才会保存。'); }
@@ -134,6 +138,7 @@ function scheduleSave(){
 }
 /* 轮询:外部(Agent)改 map.json 后自动重载;有自己未落盘修改时跳过 */
 function startWatch(){
+  if (window.LiveDotCloud?.isCloudEntry?.()) return;
   if (IO.watching) return; IO.watching = true;
   setInterval(async () => {
     if (!IO.mapFile || IO.saveTimer) return;

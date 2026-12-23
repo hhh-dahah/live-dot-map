@@ -4,6 +4,25 @@
 #update-bar .later{width:24px;height:24px;border-radius:6px;color:var(--muted);font-size:15px;line-height:1}
 #update-bar .later:hover{background:var(--surface-hover);color:var(--fg)}
 
+/* 云端模式非阻断状态条：复用 #update-bar 的极简圆角视觉 */
+#cloud-bar{position:fixed;z-index:35;top:60px;left:50%;transform:translateX(-50%);
+  display:flex;align-items:center;flex-wrap:wrap;justify-content:center;gap:8px 10px;
+  max-width:min(720px,calc(100vw - 24px));padding:7px 10px 7px 14px;
+  background:var(--bg);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);
+  font-size:12px;color:var(--fg);line-height:1.4}
+#cloud-bar[data-state="conflict"],#cloud-bar[data-state="auth"]{border-color:color-mix(in srgb,var(--danger) 45%,var(--border))}
+#cloud-bar[data-state="offline"],#cloud-bar[data-state="error"]{border-color:color-mix(in srgb,var(--warn) 55%,var(--border))}
+#cloud-bar .msg{min-width:0;overflow-wrap:anywhere}
+#cloud-bar .acts{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;flex:none}
+#cloud-bar .btn{height:26px;padding:0 10px;border:1px solid var(--border);border-radius:7px;background:var(--bg);color:var(--fg);font:inherit;font-size:12px;cursor:pointer}
+#cloud-bar .btn:hover{background:var(--surface-hover)}
+#cloud-bar .btn.primary{border-color:var(--accent);background:var(--accent);color:#fff;font-weight:500}
+#cloud-bar .btn.primary:hover{filter:brightness(1.06)}
+#cloud-bar .later{width:24px;height:24px;display:flex;align-items:center;justify-content:center;border:0;border-radius:6px;background:none;color:var(--muted);cursor:pointer;font-size:15px}
+#cloud-bar .later:hover{background:var(--surface-hover);color:var(--fg)}
+#first-guide-cloud{margin-top:12px;padding-top:10px;border-top:1px solid var(--border)}
+#first-guide-cloud a{display:block;text-decoration:none;color:inherit}
+
 /* 框选矩形与多选包围框(Excalidraw 式) */
 #marquee{position:fixed;z-index:30;border:1.5px dashed var(--accent);
   background:oklch(91% 0.035 288 / .3);display:none;pointer-events:none}

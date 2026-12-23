@@ -72,6 +72,7 @@ function renameMap(){
     pushHistory();
     S.name = value.slice(0, 80);
     applyName(); render();
+    if (window.LiveDotCloud?.active) void window.LiveDotCloud.rename(S.name);
     toast('地图名称已更新');
   });
 }
@@ -133,7 +134,7 @@ async function openSettingsSpace(initialTab = 'archive'){
         </button>
       </nav>
       <div style="margin-top:auto;padding:8px;font-size:11px;color:var(--muted);line-height:1.5;border-top:1px solid var(--line)">
-        活点地图 v2.0<br>本地优先 · 简洁高级
+        活点地图 v2.0<br>本地模式存本机 · 云端地图存服务器
       </div>
     </aside>
 

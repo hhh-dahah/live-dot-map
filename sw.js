@@ -1,8 +1,7 @@
-/* 活点地图 PWA service worker:离线可用;地图数据不经此处(走 File System Access)
+/* 活点地图 PWA service worker:离线可用;不拦截 /api/* 与 /cloud/ 请求。
    HTML 走「网络优先」(拿最新版,离线回落缓存),静态资源走「缓存优先」。
-   v7:activate 时清空全部旧缓存,可治愈更老版本(缓存优先 HTML 时代)留下的脏缓存;
-   且页面内容已改为纯 CSS 滚动显现,即使脚本异常也不再出现下半截空白。 */
-const CACHE = 'live-dot-map-v8';
+   v9:放行 /api/* 与 /cloud/ 请求,升级缓存版本并在 activate 时清空旧缓存。 */
+const CACHE = 'live-dot-map-v9';
 const SHELL = [
   './',
   './app.html',
@@ -27,6 +26,8 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
   if (url.origin !== location.origin) return;
+  // 接口请求与云端 Vue 应用不经过 Service Worker，避免返回过期缓存
+  if (url.pathname === '/api' || url.pathname.startsWith('/api/') || url.pathname === '/cloud' || url.pathname.startsWith('/cloud/')) return;
   const isHtml = e.request.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname.endsWith('/');
   if (isHtml){
     // 网络优先:有新版本立即生效;断网时回落缓存
