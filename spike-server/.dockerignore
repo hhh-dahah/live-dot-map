@@ -1,0 +1,5 @@
+target/
+.vercel/
+.git/
+*.env
+*.log
