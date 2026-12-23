@@ -50,7 +50,7 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<Map<String, String>> login(@RequestBody JsonNode body, HttpServletRequest request) {
-        String username = ValidationUtils.requireUsernameForLogin(body);
+        ValidationUtils.LoginUsername username = ValidationUtils.requireUsernameForLogin(body);
         String password = ValidationUtils.requirePasswordForLogin(body);
         String clientIp = ClientIpResolver.getClientIp(request);
 

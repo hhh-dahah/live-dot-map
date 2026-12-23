@@ -164,6 +164,35 @@ class AuthIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
+    void surroundingUsernameSpacesAreRejectedAndCountTowardLoginLimit() throws Exception {
+        String username = "SpaceUser";
+        String password = "StrongPass123";
+        String ip = "10.0.0.6";
+        assertThat(registerUser(username, password, ip).statusCode()).isEqualTo(201);
+
+        HttpResponse<String> wrong = loginUser(username, "WrongPass999", ip);
+        assertThat(wrong.statusCode()).isEqualTo(401);
+        assertThat(parseJson(wrong).at("/error/code").asText()).isEqualTo("BAD_CREDENTIALS");
+
+        HttpResponse<String> unknown = loginUser("MissingUser ", password, ip);
+        assertThat(unknown.statusCode()).isEqualTo(401);
+        assertThat(unknown.body()).isEqualTo(wrong.body());
+
+        for (int i = 0; i < 9; i++) {
+            String padded = i % 2 == 0 ? "sPaCeUsEr " : " SpaceUser";
+            HttpResponse<String> response = loginUser(padded, password, ip);
+            assertThat(response.statusCode()).isEqualTo(401);
+            assertThat(response.body()).isEqualTo(wrong.body());
+            assertThat(response.headers().allValues("Set-Cookie")).isEmpty();
+        }
+
+        HttpResponse<String> blocked = loginUser(username, password, ip);
+        assertThat(blocked.statusCode()).isEqualTo(429);
+        assertThat(parseJson(blocked).at("/error/code").asText()).isEqualTo("TOO_MANY_ATTEMPTS");
+        assertThat(loginUser(username, password, "10.0.0.7").statusCode()).isEqualTo(200);
+    }
+
+    @Test
     void loginAndRegisterRateLimitsReturn429() throws Exception {
         registerUser("LimitUser", "StrongPass123", "10.0.0.9");
 

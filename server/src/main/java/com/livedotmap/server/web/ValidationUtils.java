@@ -1,6 +1,7 @@
 package com.livedotmap.server.web;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.json.JsonWriteFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
@@ -56,7 +57,7 @@ public final class ValidationUtils {
         return password;
     }
 
-    public static String requireUsernameForLogin(JsonNode body) {
+    public static LoginUsername requireUsernameForLogin(JsonNode body) {
         requireObjectBody(body);
         JsonNode node = body.get("username");
         if (node == null || !node.isTextual()) {
@@ -66,7 +67,8 @@ public final class ValidationUtils {
         if (username.isBlank() || username.length() > 100) {
             throw invalidInput("请输入用户名");
         }
-        return username;
+        String stripped = username.strip();
+        return new LoginUsername(stripped, !username.equals(stripped));
     }
 
     public static String requirePasswordForLogin(JsonNode body) {
@@ -120,7 +122,9 @@ public final class ValidationUtils {
         }
         byte[] bytes;
         try {
-            bytes = objectMapper.writeValueAsBytes(docNode);
+            bytes = objectMapper.writer()
+                    .with(JsonWriteFeature.COMBINE_UNICODE_SURROGATES_IN_UTF8)
+                    .writeValueAsBytes(docNode);
         } catch (JsonProcessingException ex) {
             throw invalidInput("document 无法序列化为 JSON");
         }
@@ -132,6 +136,9 @@ public final class ValidationUtils {
 
     public static ApiException invalidInput(String message) {
         return new ApiException(HttpStatus.BAD_REQUEST, "INVALID_INPUT", message);
+    }
+
+    public record LoginUsername(String stripped, boolean hadSurroundingWhitespace) {
     }
 
     public record SerializedDocument(String json, int sizeBytes) {

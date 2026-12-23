@@ -4,6 +4,7 @@ import com.livedotmap.server.repository.SessionRepository;
 import com.livedotmap.server.repository.UserRepository;
 import com.livedotmap.server.security.TokenService;
 import com.livedotmap.server.web.ApiException;
+import com.livedotmap.server.web.ValidationUtils.LoginUsername;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -58,14 +59,16 @@ public class AuthService {
         return new AuthResult(userId, username, rawToken);
     }
 
-    public AuthResult login(String username, String password, String clientIp) {
-        String usernameLower = username.toLowerCase(Locale.ROOT);
+    public AuthResult login(LoginUsername username, String password, String clientIp) {
+        String usernameLower = username.stripped().toLowerCase(Locale.ROOT);
         RateLimitService.LoginAttemptPermit permit = rateLimitService.acquireLoginSlot(usernameLower, clientIp);
 
         Optional<UserRepository.UserRecord> userOpt;
         boolean matched;
         try {
-            userOpt = userRepository.findByUsernameLower(usernameLower);
+            userOpt = username.hadSurroundingWhitespace()
+                    ? Optional.empty()
+                    : userRepository.findByUsernameLower(usernameLower);
             String hashToVerify = userOpt.map(UserRepository.UserRecord::passwordHash).orElse(dummyHash);
             matched = passwordEncoder.matches(password, hashToVerify);
         } catch (RuntimeException ex) {

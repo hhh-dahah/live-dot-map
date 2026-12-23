@@ -1,13 +1,20 @@
 package com.livedotmap.server;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.RepetitionInfo;
 import org.junit.jupiter.api.Test;
 
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -155,16 +162,24 @@ class MapIntegrationTest extends IntegrationTestBase {
         assertThat(nodeB.at("/document/secret").asText()).isEqualTo("keep");
     }
 
-    @Test
-    void mapLimit50EnforcedUnderConcurrency() throws Exception {
-        String cookie = extractSessionCookie(registerUser("LimitMapper", "StrongPass123", "10.0.1.5"));
+    @RepeatedTest(value = 5, failureThreshold = 1)
+    void mapLimit50EnforcedUnderConcurrency(RepetitionInfo repetition) throws Exception {
+        HttpResponse<String> registration = registerUser("LimitMapper", "StrongPass123", "10.0.1.5");
+        assertThat(registration.statusCode()).isEqualTo(201);
+        String userId = parseJson(registration).get("id").asText();
+        String cookie = extractSessionCookie(registration);
         Map<String, String> auth = Map.of("Cookie", cookie);
 
+        List<Object> args = new ArrayList<>();
         for (int i = 0; i < 49; i++) {
-            HttpResponse<String> r = send("POST", "/api/maps",
-                    objectMapper.writeValueAsString(Map.of("title", "Map " + i, "document", Map.of("i", i))), auth);
-            assertThat(r.statusCode()).isEqualTo(201);
+            args.add(UUID.randomUUID().toString());
+            args.add(userId);
         }
+        jdbcTemplate.update(
+                "INSERT INTO maps (id, user_id, title, document, size_bytes, created_at, updated_at) VALUES " +
+                        String.join(", ", Collections.nCopies(49, "(?, ?, 'Seed', '{}', 2, NOW(3), NOW(3))")),
+                args.toArray());
+        assertThat(countMaps(userId)).isEqualTo(49);
 
         // Fire 3 concurrent creates at 49 -> exactly 1 succeeds (#50), 2 fail with 409 MAP_LIMIT_REACHED
         ExecutorService pool = Executors.newFixedThreadPool(3);
@@ -184,21 +199,65 @@ class MapIntegrationTest extends IntegrationTestBase {
             ready.await();
             start.countDown();
 
-            int createdCount = 0;
-            int conflictCount = 0;
+            List<HttpResponse<String>> responses = new ArrayList<>();
             for (Future<HttpResponse<String>> f : futures) {
-                HttpResponse<String> r = f.get();
-                if (r.statusCode() == 201) {
-                    createdCount++;
-                } else if (r.statusCode() == 409) {
-                    assertThat(parseJson(r).at("/error/code").asText()).isEqualTo("MAP_LIMIT_REACHED");
-                    conflictCount++;
+                responses.add(f.get());
+            }
+            List<Integer> statuses = responses.stream().map(HttpResponse::statusCode).toList();
+            int finalCount = countMaps(userId);
+            System.out.printf("Map limit round %d: HTTP %s, database count=%d%n",
+                    repetition.getCurrentRepetition(), statuses, finalCount);
+            assertThat(finalCount).isEqualTo(50);
+            assertThat(statuses).containsExactlyInAnyOrder(201, 409, 409);
+            for (HttpResponse<String> response : responses) {
+                if (response.statusCode() == 409) {
+                    assertThat(parseJson(response).at("/error/code").asText()).isEqualTo("MAP_LIMIT_REACHED");
                 }
             }
-            assertThat(createdCount).isEqualTo(1);
-            assertThat(conflictCount).isEqualTo(2);
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void emojiDocumentUsesExactUtf8BytesAtSizeLimit() throws Exception {
+        HttpResponse<String> registration = registerUser("EmojiMapper", "StrongPass123", "10.0.1.6");
+        assertThat(registration.statusCode()).isEqualTo(201);
+        String userId = parseJson(registration).get("id").asText();
+        Map<String, String> auth = Map.of("Cookie", extractSessionCookie(registration));
+
+        String prefix = "{\"data\":\"大地图🚀";
+        String suffix = "\"}";
+        int limit = 2_097_152;
+        int padding = limit - (prefix + suffix).getBytes(StandardCharsets.UTF_8).length;
+        String exact = prefix + "a".repeat(padding) + suffix;
+        String oversized = prefix + "a".repeat(padding + 1) + suffix;
+        byte[] expected = exact.getBytes(StandardCharsets.UTF_8);
+        assertThat(expected.length).isEqualTo(limit);
+        assertThat(oversized.getBytes(StandardCharsets.UTF_8).length).isEqualTo(limit + 1);
+
+        HttpResponse<String> created = send("POST", "/api/maps",
+                "{\"title\":\"exact\",\"document\":" + exact + "}", auth);
+        assertThat(created.statusCode()).isEqualTo(201);
+        String mapId = parseJson(created).get("id").asText();
+        String expectedDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(expected));
+        jdbcTemplate.queryForObject(
+                "SELECT size_bytes, OCTET_LENGTH(document), SHA2(document, 256) FROM maps WHERE id = ?",
+                (rs, rowNum) -> {
+                    assertThat(rs.getInt(1)).isEqualTo(limit);
+                    assertThat(rs.getInt(2)).isEqualTo(limit);
+                    assertThat(rs.getString(3)).isEqualTo(expectedDigest);
+                    return Boolean.TRUE;
+                }, mapId);
+
+        HttpResponse<String> rejected = send("POST", "/api/maps",
+                "{\"title\":\"oversized\",\"document\":" + oversized + "}", auth);
+        assertThat(rejected.statusCode()).isEqualTo(413);
+        assertThat(parseJson(rejected).at("/error/code").asText()).isEqualTo("TOO_LARGE");
+        assertThat(countMaps(userId)).isEqualTo(1);
+    }
+
+    private int countMaps(String userId) {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM maps WHERE user_id = ?", Integer.class, userId);
     }
 }

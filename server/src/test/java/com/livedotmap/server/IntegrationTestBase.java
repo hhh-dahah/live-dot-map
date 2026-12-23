@@ -29,6 +29,8 @@ public abstract class IntegrationTestBase {
     public static final String TEST_PROXY_SECRET = "test-proxy-secret-value-at-least-32-bytes-long-012345";
 
     private static final Map<String, String> DOTENV = loadDotEnv();
+    private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(
+            Long.getLong("ldm.test.http-timeout-seconds", 15L));
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
@@ -75,7 +77,7 @@ public abstract class IntegrationTestBase {
             throws IOException, InterruptedException {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(url(path)))
-                .timeout(Duration.ofSeconds(15))
+                .timeout(HTTP_TIMEOUT)
                 .header("X-LDM-Proxy-Secret", TEST_PROXY_SECRET);
 
         if (!"GET".equalsIgnoreCase(method)) {

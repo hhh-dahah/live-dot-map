@@ -9,6 +9,7 @@ import com.livedotmap.server.web.ApiException;
 import com.livedotmap.server.web.ValidationUtils;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
@@ -48,7 +49,8 @@ public class MapService {
                 .toList();
     }
 
-    @Transactional
+    // On TiDB the count must see commits made while waiting for the user lock.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public CreatedMap create(String userId, String title, ValidationUtils.SerializedDocument doc) {
         if (!userRepository.lockById(userId)) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "请先登录");
