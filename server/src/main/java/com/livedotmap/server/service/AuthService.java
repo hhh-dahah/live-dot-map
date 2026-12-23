@@ -72,7 +72,7 @@ public class AuthService {
             String hashToVerify = userOpt.map(UserRepository.UserRecord::passwordHash).orElse(dummyHash);
             matched = passwordEncoder.matches(password, hashToVerify);
         } catch (RuntimeException ex) {
-            rateLimitService.refundLoginPermit(permit);
+            rateLimitService.releaseLoginPermit(permit);
             throw ex;
         }
 
@@ -81,7 +81,7 @@ public class AuthService {
         }
 
         UserRepository.UserRecord user = userOpt.get();
-        rateLimitService.releaseLoginOnSuccess(usernameLower, clientIp, permit);
+        rateLimitService.releaseLoginPermit(permit);
         String rawToken = createSession(user.id(), clock.instant());
         return new AuthResult(user.id(), user.username(), rawToken);
     }

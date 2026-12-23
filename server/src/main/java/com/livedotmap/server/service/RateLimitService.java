@@ -60,13 +60,7 @@ public class RateLimitService {
         return new LoginAttemptPermit(userIpLease.get(), ipLease.get());
     }
 
-    public void releaseLoginOnSuccess(String usernameLower, String clientIp, LoginAttemptPermit permit) {
-        Instant now = clock.instant();
-        rateLimitRepository.reset(loginUserIpKey(usernameLower, clientIp));
-        rateLimitRepository.release(permit.ipLease(), now);
-    }
-
-    public void refundLoginPermit(LoginAttemptPermit permit) {
+    public void releaseLoginPermit(LoginAttemptPermit permit) {
         Instant now = clock.instant();
         rateLimitRepository.release(permit.ipLease(), now);
         rateLimitRepository.release(permit.userIpLease(), now);

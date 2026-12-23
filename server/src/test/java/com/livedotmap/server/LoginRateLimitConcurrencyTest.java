@@ -13,17 +13,18 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.net.http.HttpResponse;
-import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,6 +44,13 @@ class LoginRateLimitConcurrencyTest extends IntegrationTestBase {
     static class CountingPasswordEncoder implements PasswordEncoder {
         private final PasswordEncoder delegate;
         private final AtomicInteger matchCalls = new AtomicInteger();
+        private volatile VerificationGate gate;
+
+        record VerificationGate(String password, CountDownLatch entered, CountDownLatch resume) {
+            VerificationGate(String password) {
+                this(password, new CountDownLatch(1), new CountDownLatch(1));
+            }
+        }
 
         CountingPasswordEncoder(PasswordEncoder delegate) {
             this.delegate = delegate;
@@ -56,6 +64,18 @@ class LoginRateLimitConcurrencyTest extends IntegrationTestBase {
         @Override
         public boolean matches(CharSequence rawPassword, String encodedPassword) {
             matchCalls.incrementAndGet();
+            VerificationGate current = gate;
+            if (current != null && current.password().contentEquals(rawPassword)) {
+                current.entered().countDown();
+                try {
+                    if (!current.resume().await(10, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting to verify password");
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+            }
             return delegate.matches(rawPassword, encodedPassword);
         }
 
@@ -150,6 +170,63 @@ class LoginRateLimitConcurrencyTest extends IntegrationTestBase {
     }
 
     @Test
+    void successReleasesOnlyItsOwnReservationAndPreservesFailures() throws Exception {
+        String username = "OverlapUser";
+        String ip = "10.9.0.4";
+        assertThat(registerUser(username, "StrongPass123", ip).statusCode()).isEqualTo(201);
+        assertThat(loginUser(username, "WrongPass123", ip).statusCode()).isEqualTo(401);
+        withPendingLogin(username, "PendingWrong123", ip, () -> {
+            assertThat(loginUser(username, "StrongPass123", ip).statusCode()).isEqualTo(200);
+            assertThat(queryHitCount(userIpKey(username, ip))).isEqualTo(2);
+        }, 401);
+        for (int i = 0; i < 8; i++) {
+            assertThat(loginUser(username, "WrongPass123", ip).statusCode()).isEqualTo(401);
+        }
+        assertThat(loginUser(username, "StrongPass123", ip).statusCode()).isEqualTo(429);
+    }
+
+    @Test
+    void lateSuccessCannotReleaseNewWindowReservation() throws Exception {
+        String username = "WindowUser", ip = "10.9.0.5";
+        String userIp = userIpKey(username, ip), ipKey = "login_ip:" + TokenService.sha256Hex(ip);
+        assertThat(registerUser(username, "StrongPass123", ip).statusCode()).isEqualTo(201);
+        withPendingLogin(username, "StrongPass123", ip, () -> {
+            assertThat(jdbcTemplate.update(
+                    "UPDATE rate_limits SET expires_at = '2000-01-01' WHERE bucket_key IN (?, ?)", userIp, ipKey))
+                    .isEqualTo(2);
+            assertThat(loginUser(username, "WrongPass123", ip).statusCode()).isEqualTo(401);
+        }, 200);
+        assertThat(queryHitCount(userIp)).isEqualTo(1);
+        assertThat(queryHitCount(ipKey)).isEqualTo(1);
+    }
+
+    private interface WhilePending {
+        void run() throws Exception;
+    }
+
+    private void withPendingLogin(String username, String password, String ip,
+                                  WhilePending whilePending, int status) throws Exception {
+        var gate = new CountingPasswordEncoder.VerificationGate(password);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        countingPasswordEncoder.gate = gate;
+        try {
+            var pending = pool.submit(() -> loginUser(username, password, ip).statusCode());
+            assertThat(gate.entered().await(5, TimeUnit.SECONDS)).isTrue();
+            whilePending.run();
+            gate.resume().countDown();
+            assertThat(pending.get(10, TimeUnit.SECONDS)).isEqualTo(status);
+        } finally {
+            gate.resume().countDown();
+            countingPasswordEncoder.gate = null;
+            pool.shutdownNow();
+        }
+    }
+
+    private static String userIpKey(String username, String ip) {
+        return "login_ui:" + TokenService.sha256Hex(username.toLowerCase(Locale.ROOT) + "\0" + ip);
+    }
+
+    @Test
     void releaseNeverGoesNegativeOrDecrementsNewWindow() {
         String key = "login_ip:test_release_guard";
         Instant t1 = Instant.parse("2026-12-23T10:00:00Z");
@@ -169,11 +246,6 @@ class LoginRateLimitConcurrencyTest extends IntegrationTestBase {
 
         // Expire old window and open a brand new window at t2
         Instant t2 = t1.plus(Duration.ofMinutes(20));
-        jdbcTemplate.update(
-                "UPDATE rate_limits SET expires_at = ? WHERE bucket_key = ?",
-                Timestamp.from(t2.minusSeconds(1)),
-                key
-        );
         Optional<RateLimitRepository.SlotLease> newLeaseOpt =
                 rateLimitRepository.tryAcquire(key, 10, t2, t2.plus(Duration.ofMinutes(15)));
         assertThat(newLeaseOpt).isPresent();
