@@ -276,7 +276,38 @@ test('不跟随后端 302 重定向，原样返回状态码和 Location', async 
   assert.equal(hits, 1);
 });
 
-test('请求体超过 2.5 MiB 返回 413（有 Content-Length 和流式分块两种场景）', async () => {
+test('平台请求仅支持 arrayBuffer 时，二进制、中文和空请求体原样转发', async (t) => {
+  const backend = await createMockBackend(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    res.end(Buffer.concat(chunks));
+  });
+  t.after(() => backend.close());
+  const env = { LDM_BACKEND_URL: backend.url, LDM_PROXY_SECRET: TEST_SECRET };
+  const unavailableBody = () => { throw new Error('平台不支持读取请求流'); };
+  for (const [contentType, bytes, bodyDescriptor] of [
+    ['application/octet-stream', Uint8Array.of(0, 128, 255, 13, 10), { get: unavailableBody }],
+    ['application/json', new TextEncoder().encode('{"标注":"中文地图"}'), { value: { getReader: unavailableBody } }],
+    ['application/octet-stream', new Uint8Array(), { get: unavailableBody }],
+  ]) {
+    const request = Object.defineProperty({
+      url: 'https://livedotmap.top/api/maps',
+      method: 'POST',
+      headers: new Headers({ 'content-type': contentType }),
+      async arrayBuffer() { return bytes.buffer; },
+    }, 'body', bodyDescriptor);
+    const resp = await forwardApiRequest({ request, env }, {
+      fetchImpl(url, init) {
+        if (bytes.byteLength === 0) assert.equal(init.body, undefined);
+        return fetch(url, init);
+      },
+    });
+    assert.equal(resp.status, 200, contentType);
+    assert.deepEqual(new Uint8Array(await resp.arrayBuffer()), bytes);
+  }
+});
+
+test('声明的请求长度超过 2.5 MiB 时不读正文，未声明时按实际大小返回 413', async () => {
   let fetchCalled = false;
   const fetchImpl = async () => {
     fetchCalled = true;
@@ -287,15 +318,16 @@ test('请求体超过 2.5 MiB 返回 413（有 Content-Length 和流式分块两
   const oversized = new Uint8Array(MAX_REQUEST_BODY_BYTES + 1);
   const resp1 = await forwardApiRequest(
     {
-      request: new Request('https://livedotmap.top/api/maps', {
+      request: {
+        url: 'https://livedotmap.top/api/maps',
         method: 'POST',
-        headers: {
+        headers: new Headers({
           'content-type': 'application/json',
           'content-length': String(oversized.byteLength),
           'x-ldm-request': '1',
-        },
-        body: oversized,
-      }),
+        }),
+        async arrayBuffer() { throw new Error('不得读取已声明超限的正文'); },
+      },
       env: { LDM_BACKEND_URL: 'http://127.0.0.1:8080', LDM_PROXY_SECRET: TEST_SECRET },
     },
     { fetchImpl },
@@ -304,30 +336,19 @@ test('请求体超过 2.5 MiB 返回 413（有 Content-Length 和流式分块两
   assert.equal((await resp1.json()).error.code, 'TOO_LARGE');
   assert.equal(fetchCalled, false);
 
-  // 场景 2：无 Content-Length，分块流超过 2.5 MiB
-  const chunkSize = 1024 * 1024;
-  let sent = 0;
-  const stream = new ReadableStream({
-    pull(controller) {
-      if (sent >= 3 * chunkSize) {
-        controller.close();
-        return;
-      }
-      controller.enqueue(new Uint8Array(chunkSize));
-      sent += chunkSize;
-    },
-  });
+  // 场景 2：无 Content-Length，实际字节数超过 2.5 MiB
   const resp2 = await forwardApiRequest(
     {
-      request: new Request('https://livedotmap.top/api/maps', {
+      request: {
+        url: 'https://livedotmap.top/api/maps',
         method: 'PUT',
-        headers: {
+        headers: new Headers({
           'content-type': 'application/json',
           'x-ldm-request': '1',
-        },
-        body: stream,
-        duplex: 'half',
-      }),
+        }),
+        get body() { throw new Error('平台不支持读取请求流'); },
+        async arrayBuffer() { return oversized.buffer; },
+      },
       env: { LDM_BACKEND_URL: 'http://127.0.0.1:8080', LDM_PROXY_SECRET: TEST_SECRET },
     },
     { fetchImpl },

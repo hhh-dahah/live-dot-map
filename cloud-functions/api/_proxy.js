@@ -216,26 +216,29 @@ export function buildUpstreamHeaders(incomingHeaders, proxySecret, clientIp) {
   return headers;
 }
 
-/**
- * 按字节流读取请求体，一旦超过上限立即取消并返回 tooLarge: true。
- */
-export async function readBoundedBody(request, maxBytes = MAX_REQUEST_BODY_BYTES, checkDeclaredLength = true) {
-  const declaredLen = checkDeclaredLength ? request.headers.get('content-length') : null;
+export async function readBoundedBody(request, maxBytes = MAX_REQUEST_BODY_BYTES) {
+  const declaredLen = request.headers.get('content-length');
   if (declaredLen !== null) {
     const trimmed = declaredLen.trim();
-    if (/^\d+$/.test(trimmed)) {
-      const parsedLen = Number(trimmed);
-      if (Number.isFinite(parsedLen) && parsedLen > maxBytes) {
-        return { tooLarge: true, body: null };
-      }
+    if (/^\d+$/.test(trimmed) && Number(trimmed) > maxBytes) {
+      return { tooLarge: true, body: null };
     }
   }
 
-  if (!request.body) {
+  // EdgeOne 的请求流不可用；平台另有 6 MB 上限，限制了一次性读取的内存。
+  const body = await request.arrayBuffer();
+  if (body.byteLength > maxBytes) {
+    return { tooLarge: true, body: null };
+  }
+  return { tooLarge: false, body: body.byteLength ? body : undefined };
+}
+
+async function readBoundedResponseBody(response, maxBytes) {
+  if (!response.body) {
     return { tooLarge: false, body: undefined };
   }
 
-  const reader = request.body.getReader();
+  const reader = response.body.getReader();
   const chunks = [];
   let total = 0;
 
@@ -375,7 +378,7 @@ export async function forwardApiRequest(context, options = {}) {
       });
       controller.signal.throwIfAborted();
       const nullBody = method === 'HEAD' || NULL_BODY_STATUSES.has(backendResponse.status);
-      const buffered = nullBody ? null : await readBoundedBody(backendResponse, MAX_RESPONSE_BODY_BYTES, false);
+      const buffered = nullBody ? null : await readBoundedResponseBody(backendResponse, MAX_RESPONSE_BODY_BYTES);
       if (buffered?.tooLarge) throw new Error('Upstream response is too large');
       return new Response(buffered?.body ?? null, {
         status: backendResponse.status,
