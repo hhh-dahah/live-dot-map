@@ -33,6 +33,7 @@ class AuthIntegrationTest extends IntegrationTestBase {
         assertThat(regResp.headers().firstValue("Content-Type").orElse("")).contains("application/json");
         assertThat(regResp.headers().firstValue("Content-Type").orElse("").toLowerCase()).contains("utf-8");
 
+        assertThat(regResp.headers().allValues("Set-Cookie")).hasSize(1);
         String setCookie = regResp.headers().firstValue("Set-Cookie").orElse("");
         assertThat(setCookie).contains("ldm_session=").contains("HttpOnly").contains("SameSite=Lax").contains("Path=/");
 
@@ -60,12 +61,14 @@ class AuthIntegrationTest extends IntegrationTestBase {
         // Login with same account (case-insensitive match)
         HttpResponse<String> loginResp = loginUser("测试user_1", "StrongPass123", "10.0.0.1");
         assertThat(loginResp.statusCode()).isEqualTo(200);
+        assertThat(loginResp.headers().allValues("Set-Cookie")).hasSize(1);
         String loginCookie = extractSessionCookie(loginResp);
         assertThat(loginCookie).isNotNull().isNotEqualTo(cookie);
 
         // Logout invalidates the session cookie
         HttpResponse<String> logoutResp = send("POST", "/api/auth/logout", null, Map.of("Cookie", cookie));
         assertThat(logoutResp.statusCode()).isEqualTo(204);
+        assertThat(logoutResp.headers().allValues("Set-Cookie")).hasSize(1);
         assertThat(logoutResp.headers().firstValue("Set-Cookie").orElse("")).contains("Max-Age=0");
 
         HttpResponse<String> meAfterLogout = send("GET", "/api/auth/me", null, Map.of("Cookie", cookie));
@@ -75,6 +78,7 @@ class AuthIntegrationTest extends IntegrationTestBase {
         // Logout when not logged in still returns 204
         HttpResponse<String> anonLogout = send("POST", "/api/auth/logout", null, Map.of());
         assertThat(anonLogout.statusCode()).isEqualTo(204);
+        assertThat(anonLogout.headers().allValues("Set-Cookie").size()).isLessThanOrEqualTo(1);
     }
 
     @Test
