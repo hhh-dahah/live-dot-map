@@ -4,7 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "活点地图 — 你的项目记忆空间",
-  description: "你的项目记忆空间。人与 AI，一个大脑。",
+  description: "你的项目记忆空间。人与 AI，一份记忆。",
   icons: {
     icon: "/favicon.ico",
   },

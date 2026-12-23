@@ -24,68 +24,7 @@
     }
   }
 
-  // 3. Play brain SVG animation once when figure scrolls into view (uses <picture> so only one variant loads)
-  var brainFigure = document.getElementById("brain-figure");
-  var brainSourceM = document.getElementById("brain-source-m");
-  var brainImg = document.getElementById("brain-img");
-  var brainPlayed = false;
-  var brainStamp = "";
-
-  function setBrainAsset(useOnce) {
-    if (!brainImg) return;
-    var mobile = isMobileViewport();
-    if (useOnce) {
-      if (!brainStamp) brainStamp = "?t=" + Date.now();
-      if (mobile) {
-        if (brainSourceM && brainSourceM.dataset.once) {
-          brainSourceM.srcset = brainSourceM.dataset.once + brainStamp;
-        }
-      } else if (brainImg.dataset.once) {
-        brainImg.src = brainImg.dataset.once + brainStamp;
-      }
-    } else {
-      if (brainSourceM && brainSourceM.dataset.static) {
-        brainSourceM.srcset = brainSourceM.dataset.static;
-      }
-      if (brainImg.dataset.static) {
-        brainImg.src = brainImg.dataset.static;
-      }
-    }
-  }
-
-  function playBrainOnce() {
-    if (brainPlayed) return;
-    if (isReducedMotion()) {
-      setBrainAsset(false);
-      return;
-    }
-    brainPlayed = true;
-    setBrainAsset(true);
-  }
-
-  if (brainFigure) {
-    if (isReducedMotion()) {
-      setBrainAsset(false);
-    } else if (typeof window.IntersectionObserver === "function") {
-      var brainObserver = new window.IntersectionObserver(
-        function (entries) {
-          for (var i = 0; i < entries.length; i++) {
-            if (entries[i].isIntersecting && entries[i].intersectionRatio >= 0.25) {
-              playBrainOnce();
-              brainObserver.disconnect();
-              break;
-            }
-          }
-        },
-        { threshold: [0.25, 0.5, 1.0] }
-      );
-      brainObserver.observe(brainFigure);
-    } else {
-      playBrainOnce();
-    }
-  }
-
-  // 4. Demo clips (C01–C05): device-matched lazy posters & videos, play in view, pause offscreen
+  // Viewport playback: device-matched lazy posters & videos, play in view, pause offscreen
   var clipSlots = Array.prototype.slice.call(document.querySelectorAll("[data-evidence][data-src-d]"));
   var clipRecords = clipSlots.map(function (slot) {
     return {
@@ -299,7 +238,6 @@
   if (reducedQuery) {
     var onMotionPref = function (ev) {
       if (ev.matches) {
-        setBrainAsset(false);
         clipRecords.forEach(function (rec) {
           resetVideo(rec);
           ensurePoster(rec);
