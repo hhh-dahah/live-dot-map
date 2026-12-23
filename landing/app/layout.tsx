@@ -1,30 +1,23 @@
-import type { Metadata } from "next";
-import { Caveat, Outfit } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import "./assets/hero-glass/hero-arc.css";
 import "./globals.css";
 
-const outfit = Outfit({
-  subsets: ["latin"],
-  variable: "--font-outfit",
-  display: "swap",
-});
-
-const caveat = Caveat({
-  subsets: ["latin"],
-  variable: "--font-caveat",
-  display: "swap",
-});
-
 export const metadata: Metadata = {
-  title: "活点地图 · 人机协作 变得简单",
-  description: "让人和 Agent 共享同一张探索地图。",
+  title: "活点地图 — 你的项目记忆空间",
+  description: "你的项目记忆空间。人与 AI，一个大脑。",
   icons: {
     icon: "/favicon.ico",
   },
 };
 
+export const viewport: Viewport = {
+  viewportFit: "cover",
+  themeColor: "#071B35",
+};
+
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="zh-CN" className={`${outfit.variable} ${caveat.variable}`}>
+    <html lang="zh-CN">
       <body>{children}</body>
     </html>
   );
