@@ -54,7 +54,10 @@ server/
     application.yml
     schema.sql
   src/test/java/com/livedotmap/server/
-    ApiIntegrationTest.java
+    IntegrationTestBase.java
+    AuthIntegrationTest.java
+    MapIntegrationTest.java
+    SecurityAndLimitsIntegrationTest.java
     MissingProxySecretStartupTest.java
 ```
 
