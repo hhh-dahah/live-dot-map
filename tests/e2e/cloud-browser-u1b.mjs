@@ -59,6 +59,8 @@ function startMockServer() {
     patchHandler: null,
     activePuts: 0,
     maxConcurrentPuts: 0,
+    activePatches: 0,
+    maxConcurrentPatches: 0,
     nextCreatedId: 200,
   };
 
@@ -83,6 +85,8 @@ function startMockServer() {
     state.authenticated = true;
     state.activePuts = 0;
     state.maxConcurrentPuts = 0;
+    state.activePatches = 0;
+    state.maxConcurrentPatches = 0;
   };
   reset();
 
@@ -204,16 +208,22 @@ function startMockServer() {
       }
       if (req.method === 'PATCH') {
         readBody().then(async (body) => {
+          state.activePatches += 1;
+          state.maxConcurrentPatches = Math.max(state.maxConcurrentPatches, state.activePatches);
           state.patchCalls.push({ mapId, body, at: Date.now() });
-          if (state.patchHandler) {
-            await state.patchHandler({ mapId, body, sendJson, res, req, state });
-            return;
+          try {
+            if (state.patchHandler) {
+              await state.patchHandler({ mapId, body, sendJson, res, req, state });
+              return;
+            }
+            const item = state.maps.get(mapId);
+            if (!item) { sendJson(404, { error: { code: 'NOT_FOUND', message: '地图不存在' } }); return; }
+            item.title = body.title;
+            item.updatedAt = new Date().toISOString();
+            sendJson(200, { id: item.id, title: item.title, version: item.version, updatedAt: item.updatedAt });
+          } finally {
+            state.activePatches -= 1;
           }
-          const item = state.maps.get(mapId);
-          if (!item) { sendJson(404, { error: { code: 'NOT_FOUND', message: '地图不存在' } }); return; }
-          item.title = body.title;
-          item.updatedAt = new Date().toISOString();
-          sendJson(200, { id: item.id, title: item.title, version: item.version, updatedAt: item.updatedAt });
         });
         return;
       }
@@ -769,6 +779,295 @@ const scenarios = [
         assert.equal(dialogCount, 0, '暂存成功后点重新登录不应触发浏览器离开确认');
         const savedDraft = await page.evaluate(() => localStorage.getItem('ldm-cloud-draft:v1:u1:m1'));
         assert.ok(savedDraft && savedDraft.includes('待重新登录保存'), '跳转登录页前必须已写入暂存');
+        assert.deepEqual(errors, []);
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: '7a-断网改名保留标题并在恢复联网后自动重试且期间有离开提示',
+    async run({ browser, mock }) {
+      mock.reset();
+      const { ctx, page, errors } = await openCloudMap(browser, mock.baseUrl);
+      try {
+        await ctx.setOffline(true);
+        await page.evaluate(async () => {
+          await window.LiveDotCloud.rename('断网后的新标题');
+        });
+        assert.equal(mock.state.maps.get('m1').title, '返修测试地图', '断网期间服务端仍为旧标题');
+        const leaveInfo = await page.evaluate(() => {
+          const ev = new Event('beforeunload', { cancelable: true });
+          window.dispatchEvent(ev);
+          return {
+            hasUnsaved: window.LiveDotCloud.hasUnsavedChanges(),
+            prevented: ev.defaultPrevented,
+          };
+        });
+        assert.equal(leaveInfo.hasUnsaved, true, '标题未同步完时 hasUnsavedChanges 必须为 true');
+        assert.equal(leaveInfo.prevented, true, '标题未同步完时关闭页面必须有离开提示');
+
+        await ctx.setOffline(false);
+        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        await page.waitForFunction(() => !window.LiveDotCloud.hasUnsavedChanges(), null, { timeout: 6000 });
+        assert.equal(mock.state.patchCalls.length, 1, '恢复联网后应发送 PATCH');
+        assert.equal(mock.state.patchCalls[0].body.title, '断网后的新标题');
+        assert.equal(mock.state.maps.get('m1').title, '断网后的新标题');
+        assert.deepEqual(errors, []);
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: '7b-改名5xx退避重试、回前台重试与429按Retry-After等待',
+    async run({ browser, mock }) {
+      mock.reset();
+      mock.state.patchHandler = ({ body, sendJson, state }) => {
+        const item = state.maps.get('m1');
+        if (state.patchCalls.length <= 2) {
+          sendJson(502, { error: { code: 'BACKEND_UNAVAILABLE', message: '后端休眠中' } });
+          return;
+        }
+        item.title = body.title;
+        item.updatedAt = new Date().toISOString();
+        sendJson(200, { id: item.id, title: item.title, version: item.version, updatedAt: item.updatedAt });
+      };
+
+      const { ctx, page, errors } = await openCloudMap(browser, mock.baseUrl);
+      try {
+        await page.evaluate(() => { void window.LiveDotCloud.rename('退避重试标题'); });
+        await page.waitForFunction(() => document.querySelector('#sync-label')?.textContent === '已保存' && !window.LiveDotCloud.hasUnsavedChanges(), null, { timeout: 9000 });
+        assert.equal(mock.state.patchCalls.length, 3, '前两次 502 后应退避重试到第 3 次成功');
+        const gap1 = mock.state.patchCalls[1].at - mock.state.patchCalls[0].at;
+        const gap2 = mock.state.patchCalls[2].at - mock.state.patchCalls[1].at;
+        assert.ok(gap2 > gap1, `改名退避间隔应逐步加长，实际 gap1=${gap1}ms gap2=${gap2}ms`);
+        assert.equal(mock.state.maps.get('m1').title, '退避重试标题');
+
+        // 429 按 Retry-After: 2 等待
+        mock.state.patchCalls.length = 0;
+        mock.state.patchHandler = ({ body, sendJson, state }) => {
+          const item = state.maps.get('m1');
+          if (state.patchCalls.length === 1) {
+            sendJson(429, { error: { code: 'TOO_MANY_ATTEMPTS', message: '请求过于频繁' } }, { 'Retry-After': '2' });
+            return;
+          }
+          item.title = body.title;
+          item.updatedAt = new Date().toISOString();
+          sendJson(200, { id: item.id, title: item.title, version: item.version, updatedAt: item.updatedAt });
+        };
+        await page.evaluate(() => { void window.LiveDotCloud.rename('限流后新标题'); });
+        await page.waitForTimeout(300);
+        // 冷却期内回到前台不应提前抢跑
+        await page.evaluate(() => {
+          Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await page.waitForFunction(() => !window.LiveDotCloud.hasUnsavedChanges(), null, { timeout: 6000 });
+        assert.equal(mock.state.patchCalls.length, 2);
+        const gap429 = mock.state.patchCalls[1].at - mock.state.patchCalls[0].at;
+        assert.ok(gap429 >= 1700, `改名 429 应按 Retry-After: 2 等待约 2s，实际 ${gap429}ms`);
+        assert.equal(mock.state.maps.get('m1').title, '限流后新标题');
+
+        // 断网后回到前台（visibilitychange: visible）触发自动重试
+        mock.state.patchCalls.length = 0;
+        mock.state.patchHandler = null;
+        await ctx.setOffline(true);
+        await page.evaluate(async () => { await window.LiveDotCloud.rename('回前台重试标题'); });
+        await ctx.setOffline(false);
+        await page.evaluate(() => {
+          Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await page.waitForFunction(() => !window.LiveDotCloud.hasUnsavedChanges(), null, { timeout: 6000 });
+        assert.equal(mock.state.patchCalls.length, 1);
+        assert.equal(mock.state.maps.get('m1').title, '回前台重试标题');
+        assert.deepEqual(errors, []);
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: '7c-改名400-403-404不重试且提示如实说明没有改成',
+    async run({ browser, mock }) {
+      mock.reset();
+      const { ctx, page, errors } = await openCloudMap(browser, mock.baseUrl);
+      try {
+        for (const status of [400, 403, 404]) {
+          mock.state.patchCalls.length = 0;
+          mock.state.patchHandler = ({ sendJson }) => {
+            sendJson(status, { error: { code: 'ERR', message: `服务端拒绝 ${status}` } });
+          };
+          const prevTitle = mock.state.maps.get('m1').title;
+          await page.evaluate(async (s) => {
+            await window.LiveDotCloud.rename(`会被拒绝_${s}`);
+          }, status);
+          await page.waitForTimeout(1500);
+          assert.equal(mock.state.patchCalls.length, 1, `改名 HTTP ${status} 不得自动重试，实际 ${mock.state.patchCalls.length} 次`);
+          assert.equal(mock.state.maps.get('m1').title, prevTitle, `改名 HTTP ${status} 服务端标题应保持不变`);
+          const toastText = await page.evaluate(() => document.querySelector('#toast')?.textContent || '');
+          assert.match(toastText, /没有改成/, `HTTP ${status} 提示应如实说明没有改成，实际: ${toastText}`);
+          assert.doesNotMatch(toastText, /自动重试/, `HTTP ${status} 提示不得声称会自动重试`);
+          assert.equal(await page.evaluate(() => window.LiveDotCloud.title), prevTitle, `HTTP ${status} 后本地标题应回滚为未改前的标题`);
+          assert.equal(await page.evaluate(() => window.LiveDotCloud.hasUnsavedChanges()), false, `HTTP ${status} 不重试后不应卡住离开提示`);
+        }
+        assert.deepEqual(errors, []);
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: '7d-改名401暂存并提示标题还没同步且重新登录不弹离开确认',
+    async run({ browser, mock }) {
+      mock.reset();
+      mock.state.patchHandler = ({ sendJson }) => {
+        sendJson(401, { error: { code: 'UNAUTHENTICATED', message: '登录已过期，请重新登录。' } });
+      };
+      const { ctx, page, errors } = await openCloudMap(browser, mock.baseUrl);
+      try {
+        let dialogCount = 0;
+        page.on('dialog', async (d) => {
+          dialogCount += 1;
+          await d.accept();
+        });
+        await page.evaluate(async () => {
+          await window.LiveDotCloud.rename('未同步的新标题');
+        });
+        await page.waitForFunction(() => document.querySelector('#cloud-bar')?.dataset.state === 'auth', null, { timeout: 5000 });
+        const barMsg = await page.evaluate(() => document.querySelector('#cloud-bar .msg')?.textContent || '');
+        assert.match(barMsg, /标题/, `401 提示应提到标题，实际: ${barMsg}`);
+        assert.match(barMsg, /还没同步|尚未同步/, `401 提示应说明标题还没同步，实际: ${barMsg}`);
+        const draftRaw = await page.evaluate(() => localStorage.getItem(window.LiveDotCloud.draftKeyFor('u1', 'm1')));
+        assert.ok(draftRaw && draftRaw.includes('未同步的新标题'), '401 时暂存应保留最新标题');
+        const prevented = await page.evaluate(() => {
+          const ev = new Event('beforeunload', { cancelable: true });
+          window.dispatchEvent(ev);
+          return ev.defaultPrevented;
+        });
+        assert.equal(prevented, true, '401 标题未同步时直接关页面应有离开提示');
+
+        await page.locator('#cloud-bar button', { hasText: '重新登录' }).click();
+        await page.waitForURL((u) => u.pathname === '/cloud/' && u.hash.startsWith('#/login?next='), { timeout: 5000 });
+        assert.equal(dialogCount, 0, '点重新登录不应弹离开确认');
+        assert.equal(mock.state.patchCalls.length, 1, '401 不得自动重试 PATCH');
+        assert.deepEqual(errors, []);
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: '7e-重试期间再次改名以最后一次为准且单飞不影响正文保存',
+    async run({ browser, mock }) {
+      mock.reset();
+      mock.state.patchHandler = ({ body, sendJson, state }) => {
+        const item = state.maps.get('m1');
+        if (state.patchCalls.length === 1) {
+          sendJson(502, { error: { code: 'BACKEND_UNAVAILABLE', message: '网关波动' } });
+          return;
+        }
+        item.title = body.title;
+        item.updatedAt = new Date().toISOString();
+        sendJson(200, { id: item.id, title: item.title, version: item.version, updatedAt: item.updatedAt });
+      };
+
+      const { ctx, page, errors } = await openCloudMap(browser, mock.baseUrl);
+      try {
+        await page.evaluate(() => {
+          void window.LiveDotCloud.rename('第一次会失败');
+        });
+        await page.waitForFunction(() => window.LiveDotCloud.hasUnsavedChanges(), null, { timeout: 4000 });
+        await page.waitForTimeout(100);
+        // 重试等待期间同时改正文并多次改名
+        await page.evaluate(() => {
+          pushHistory(); addNodeAt(120, 120); S.nodes[S.nodes.length - 1].name = '正文新节点'; render();
+          void window.LiveDotCloud.flushSaveNow();
+          void window.LiveDotCloud.rename('中间标题');
+          void window.LiveDotCloud.rename('最后一次标题');
+        });
+
+        await page.waitForFunction(() => window.LiveDotCloud.version === 2 && !window.LiveDotCloud.hasUnsavedChanges(), null, { timeout: 6000 });
+        assert.equal(mock.state.putCalls.length, 1, '正文保存不应受改名重试影响');
+        assert.equal(mock.state.maps.get('m1').document.nodes.length, 3);
+        assert.equal(mock.state.maxConcurrentPatches, 1, '任何时刻并发 PATCH 数必须为 1');
+        assert.equal(mock.state.patchCalls.at(-1).body.title, '最后一次标题');
+        assert.equal(mock.state.maps.get('m1').title, '最后一次标题');
+        assert.deepEqual(errors, []);
+      } finally {
+        await ctx.close();
+      }
+    },
+  },
+  {
+    name: '7f-改名重试次数用完如实提示且不无限重试，超时也会重试',
+    async run({ browser, mock }) {
+      mock.reset();
+      mock.state.patchHandler = ({ body, sendJson, state }) => {
+        if (state.patchCalls.length <= 7) {
+          sendJson(502, { error: { code: 'BACKEND_UNAVAILABLE', message: '持续故障' } });
+          return;
+        }
+        const item = state.maps.get('m1');
+        item.title = body.title;
+        sendJson(200, { id: item.id, title: item.title, version: item.version, updatedAt: new Date().toISOString() });
+      };
+
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'allow' });
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      try {
+        await page.clock.install();
+        await page.goto(`${mock.baseUrl}/app.html?cloud=m1`, { waitUntil: 'domcontentloaded' });
+        await page.waitForFunction(() => window.LiveDotCloud?.active && document.querySelector('#sync-label')?.textContent === '已保存');
+
+        await page.evaluate(() => { void window.LiveDotCloud.rename('会耗尽的标题'); });
+        // 逐步推进退避窗口：1s, 2s, 4s, 8s, 16s, 30s
+        for (const ms of [500, 1200, 2200, 4200, 8200, 16200, 30200, 60000]) {
+          await page.clock.runFor(ms);
+          await page.waitForTimeout(30);
+        }
+        // 即使再触发 online 事件也不应绕过次数上限
+        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        await page.clock.runFor(35000);
+        await page.waitForTimeout(50);
+
+        assert.equal(mock.state.patchCalls.length, 7, `首次 1 次 + 最多自动重试 6 次 = 7 次，实际 ${mock.state.patchCalls.length} 次`);
+        assert.equal(mock.state.maps.get('m1').title, '返修测试地图', '全部失败后服务端标题仍为旧标题');
+        const statusText = await page.evaluate(() => (document.querySelector('#cloud-bar')?.innerText || '') + ' ' + (document.querySelector('#toast')?.textContent || ''));
+        assert.match(statusText, /仍未成功|已自动重试\s*6\s*次/, `耗尽后应如实提示，实际: ${statusText}`);
+        assert.doesNotMatch(statusText, /将在.*自动重试/, `耗尽后不得再说会自动重试，实际: ${statusText}`);
+        const prevented = await page.evaluate(() => {
+          const ev = new Event('beforeunload', { cancelable: true });
+          window.dispatchEvent(ev);
+          return ev.defaultPrevented;
+        });
+        assert.equal(prevented, true, '重试耗尽但标题仍未同步，关页面应有离开提示');
+
+        // 再验证请求超时（30s）也会保留标题并自动重试
+        mock.state.patchCalls.length = 0;
+        let hungRes = null;
+        mock.state.patchHandler = ({ body, sendJson, res, state }) => {
+          if (state.patchCalls.length === 1) {
+            hungRes = res;
+            return; // 故意挂住触发客户端 30s 超时
+          }
+          const item = state.maps.get('m1');
+          item.title = body.title;
+          sendJson(200, { id: item.id, title: item.title, version: item.version, updatedAt: new Date().toISOString() });
+        };
+        await page.evaluate(() => { void window.LiveDotCloud.rename('超时后重试成功'); });
+        await page.waitForTimeout(50);
+        assert.equal(mock.state.patchCalls.length, 1);
+        await page.clock.runFor(31000);
+        await page.waitForTimeout(50);
+        await page.clock.runFor(2000);
+        await page.waitForTimeout(100);
+        if (hungRes && !hungRes.writableEnded) hungRes.destroy();
+        assert.equal(mock.state.patchCalls.length, 2, '超时后应自动重试 PATCH');
+        assert.equal(mock.state.maps.get('m1').title, '超时后重试成功');
         assert.deepEqual(errors, []);
       } finally {
         await ctx.close();

@@ -608,17 +608,66 @@ try {
         assert.equal(fromLegacy.source, 'cache', '老 SW 确实缓存了 /api/*');
 
         mock.state.swServeLegacy = false;
+        // 注意：不要用 page.waitForFunction(async () => ...)，当前 Playwright 版本会直接按 Promise 为真值立即放行。
         await page.evaluate(async () => {
           const reg = await navigator.serviceWorker.getRegistration();
-          await reg?.update();
-        });
-        await page.waitForFunction(async () => {
+          if (!reg) throw new Error('missing SW registration');
+          await reg.update();
+          const target = reg.installing || reg.waiting;
+          if (target && target.state !== 'installed' && target.state !== 'activated') {
+            await new Promise((resolve, reject) => {
+              const timer = setTimeout(() => reject(new Error('waiting for new SW install timed out')), 8000);
+              const onState = () => {
+                if (target.state === 'installed' || target.state === 'activated') {
+                  clearTimeout(timer);
+                  target.removeEventListener('statechange', onState);
+                  resolve();
+                } else if (target.state === 'redundant') {
+                  clearTimeout(timer);
+                  target.removeEventListener('statechange', onState);
+                  reject(new Error('new SW became redundant'));
+                }
+              };
+              target.addEventListener('statechange', onState);
+              onState();
+            });
+          }
           const keys = await caches.keys();
-          return keys.includes('live-dot-map-v9') && !keys.includes('live-dot-map-v8');
-        }, null, { timeout: 8000 });
+          if (!keys.includes('live-dot-map-v9')) {
+            throw new Error(`expected live-dot-map-v9 in caches, got: ${keys.join(',')}`);
+          }
+        });
+        // 旧页面未关闭时刷新不应卡死
         await page.reload({ waitUntil: 'domcontentloaded' });
-        const fromNew = await page.evaluate(() => fetch('/api/maps/sw-test').then((r) => r.json()));
+        // 模拟老用户关闭旧标签页后重新打开，等待中的 v9 激活并清理旧缓存 v8
+        await page.close();
+        const page2 = await ctx.newPage();
+        page2.on('pageerror', (e) => errors.push(e.message));
+        await page2.goto(`${mock.baseUrl}/app.html?cloud=m1`, { waitUntil: 'domcontentloaded' });
+        await page2.evaluate(async () => {
+          await navigator.serviceWorker.ready;
+          const deadline = Date.now() + 8000;
+          while (Date.now() < deadline) {
+            const keys = await caches.keys();
+            if (navigator.serviceWorker.controller && keys.includes('live-dot-map-v9') && !keys.includes('live-dot-map-v8')) {
+              return;
+            }
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          throw new Error(`new SW did not activate in time, caches=${(await caches.keys()).join(',')}`);
+        });
+        await page2.reload({ waitUntil: 'domcontentloaded' });
+        const fromNew = await page2.evaluate(() => fetch('/api/maps/sw-test').then((r) => r.json()));
         assert.equal(fromNew.source, 'network', '升级后 /api/* 必须直接走网络');
+        // 确认 /cloud/ 仍不走 SW 缓存
+        const cloudRes = await page2.evaluate(() => fetch('/cloud/').then((r) => r.text()));
+        assert.match(cloudRes, /MOCK_CLOUD_PAGE/);
+        // 断网时仍能打开已缓存的 /app.html
+        await ctx.setOffline(true);
+        await page2.goto(`${mock.baseUrl}/app.html`, { waitUntil: 'domcontentloaded' });
+        const offlineReady = await page2.evaluate(() => Boolean(document.querySelector('#project-pill')));
+        assert.equal(offlineReady, true, '断网时应能打开已缓存的页面');
+        await ctx.setOffline(false);
         assert.deepEqual(errors, []);
         await ctx.close();
       }

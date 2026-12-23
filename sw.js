@@ -1,6 +1,7 @@
 /* 活点地图 PWA service worker:离线可用;不拦截 /api/* 与 /cloud/ 请求。
    HTML 走「网络优先」(拿最新版,离线回落缓存),静态资源走「缓存优先」。
-   v9:放行 /api/* 与 /cloud/ 请求,升级缓存版本并在 activate 时清空旧缓存。 */
+   v9:放行 /api/* 与 /cloud/ 请求,升级缓存版本并在 activate 时清空旧缓存;
+   不在 install 阶段调用 skipWaiting(),避免 Chromium 在刷新/导航途中替换旧 SW 导致页面卡死。 */
 const CACHE = 'live-dot-map-v9';
 const SHELL = [
   './',
@@ -11,7 +12,7 @@ const SHELL = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)));
 });
 
 self.addEventListener('activate', e => {

@@ -49,6 +49,14 @@ const LiveDotCloud = (() => {
     renameInFlight: false,
     pendingRenameTitle: null,
     renamePromise: null,
+    syncedTitle: '',
+    renameRetryTimer: 0,
+    renameRetryAttempts: 0,
+    renameLastRetryStatus: 0,
+    renameNextRetryAt: 0,
+    renameRetryExhausted: false,
+    renameHint: '',
+    renameError: '',
   };
 
   function safeNextPath(raw){
@@ -96,6 +104,24 @@ const LiveDotCloud = (() => {
     }
     state.nextRetryAt = 0;
     state.retryHint = '';
+  }
+
+  function clearRenameRetryTimer(){
+    if (state.renameRetryTimer){
+      clearTimeout(state.renameRetryTimer);
+      state.renameRetryTimer = 0;
+    }
+    state.renameNextRetryAt = 0;
+    state.renameHint = '';
+  }
+
+  function resetRenameState(){
+    clearRenameRetryTimer();
+    state.pendingRenameTitle = null;
+    state.renameRetryAttempts = 0;
+    state.renameLastRetryStatus = 0;
+    state.renameRetryExhausted = false;
+    state.renameError = '';
   }
 
   function draftKeyFor(userId, mapId){
@@ -311,6 +337,9 @@ const LiveDotCloud = (() => {
       || state.inFlight
       || state.saveTimer !== 0
       || state.retryTimer !== 0
+      || state.renameInFlight
+      || state.renameRetryTimer !== 0
+      || state.pendingRenameTitle !== null
       || state.status === 'conflict'
       || state.status === 'auth'
       || state.status === 'offline'
@@ -390,6 +419,7 @@ const LiveDotCloud = (() => {
     }
     clearSaveTimer();
     clearRetryTimer();
+    clearRenameRetryTimer();
     state.skipLeaveGuard = true;
     goTo(loginUrl());
     return true;
@@ -440,7 +470,36 @@ const LiveDotCloud = (() => {
 
   function renderCloudBar(){
     const st = state.status;
+    const hasRenameIssue = state.pendingRenameTitle !== null && Boolean(state.renameError || state.renameHint);
     if (st === 'saved' || st === 'saving' || st === 'loading' || st === 'notfound'){
+      if (st === 'saved' && hasRenameIssue){
+        let bar = state.barEl;
+        if (!bar){
+          bar = document.createElement('div');
+          bar.id = 'cloud-bar';
+          bar.setAttribute('role', 'status');
+          document.body.appendChild(bar);
+          state.barEl = bar;
+        }
+        bar.textContent = '';
+        bar.dataset.state = 'error';
+        bar.dataset.rename = '1';
+        const msg = document.createElement('span');
+        msg.className = 'msg';
+        msg.textContent = state.renameError || '标题修改尚未同步到云端列表。';
+        bar.append(msg);
+        if (state.renameHint){
+          const hint = document.createElement('span');
+          hint.className = 'retry-hint';
+          hint.textContent = state.renameHint;
+          bar.append(hint);
+        }
+        const actions = document.createElement('span');
+        actions.className = 'acts';
+        actions.append(makeBarButton('重试', 'btn primary', () => { retryRenameNow(); }));
+        bar.append(actions);
+        return;
+      }
       removeCloudBar();
       return;
     }
@@ -463,6 +522,7 @@ const LiveDotCloud = (() => {
     }
     bar.textContent = '';
     bar.dataset.state = st;
+    delete bar.dataset.rename;
 
     const msg = document.createElement('span');
     msg.className = 'msg';
@@ -630,6 +690,7 @@ const LiveDotCloud = (() => {
 
     window.addEventListener('online', () => {
       tryImmediateResumeRetry();
+      tryImmediateResumeRename();
     });
 
     const handleLeaveAttempt = () => {
@@ -691,6 +752,7 @@ const LiveDotCloud = (() => {
         handleLeaveAttempt();
       } else if (document.visibilityState === 'visible'){
         tryImmediateResumeRetry();
+        tryImmediateResumeRename();
       }
     });
     window.addEventListener('pagehide', handleLeaveAttempt);
@@ -1036,8 +1098,10 @@ const LiveDotCloud = (() => {
       state.unackedHashes.clear();
       clearSaveTimer();
       clearRetryTimer();
+      resetRenameState();
       clearDraft();
       applyCloudDocument(res.body.document, res.body.title);
+      state.syncedTitle = state.title;
       state.dirtySeq = 0;
       state.savedSeq = 0;
       state.lastSavedHash = semanticKey(res.body.document);
@@ -1081,6 +1145,7 @@ const LiveDotCloud = (() => {
       // 另存成功：先清计时器与旧暂存，放行离开守卫，直接进入新地图
       clearSaveTimer();
       clearRetryTimer();
+      clearRenameRetryTimer();
       state.retryAttempts = 0;
       state.lastRetryStatus = 0;
       state.unackedHashes.clear();
@@ -1098,18 +1163,83 @@ const LiveDotCloud = (() => {
     }
   }
 
-  function rename(newTitle){
-    if (!state.active || !state.mapId) return Promise.resolve();
-    const trimmed = String(newTitle || '').trim().slice(0, 80);
-    if (!trimmed) return Promise.resolve();
-    state.title = trimmed;
-    state.pendingRenameTitle = trimmed;
-    if (state.renameInFlight) return state.renamePromise || Promise.resolve();
+  function scheduleRenameRetry({ targetTitle, status, retryAfterMs, baseMessage }){
+    if (!state.active || state.skipLeaveGuard || state.halted === 'auth') return;
+    if (state.pendingRenameTitle === null){
+      state.pendingRenameTitle = targetTitle;
+    }
+    clearRenameRetryTimer();
 
+    if (state.renameRetryAttempts >= MAX_AUTO_RETRIES){
+      state.renameLastRetryStatus = status || 0;
+      state.renameRetryExhausted = true;
+      state.renameHint = '';
+      state.renameError = `${baseMessage}。已自动重试 ${MAX_AUTO_RETRIES} 次仍未成功，请稍后重新改名或点击重试。`;
+      toast(state.renameError);
+      renderCloudBar();
+      return;
+    }
+
+    const delayMs = status === 429 && Number.isFinite(retryAfterMs)
+      ? retryAfterMs
+      : Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_MS * (2 ** state.renameRetryAttempts));
+    state.renameRetryAttempts += 1;
+    state.renameLastRetryStatus = status || 0;
+    state.renameNextRetryAt = Date.now() + delayMs;
+    state.renameRetryExhausted = false;
+    const secs = Math.max(1, Math.ceil(delayMs / 1000));
+    state.renameError = baseMessage;
+    state.renameHint = status === 429
+      ? `标题将在 ${secs} 秒后按服务器要求自动重试`
+      : `标题将在 ${secs} 秒后自动重试`;
+
+    state.renameRetryTimer = setTimeout(() => {
+      state.renameRetryTimer = 0;
+      state.renameNextRetryAt = 0;
+      if (!state.active || state.skipLeaveGuard || state.halted === 'auth' || state.renameInFlight) return;
+      if (state.pendingRenameTitle === null) return;
+      void runRenameLoop();
+    }, delayMs);
+
+    toast(`${baseMessage}，${state.renameHint}。`);
+    renderCloudBar();
+  }
+
+  function tryImmediateResumeRename(){
+    if (!state.active || state.skipLeaveGuard || state.halted === 'auth' || state.renameInFlight) return;
+    if (state.pendingRenameTitle === null || state.renameRetryExhausted) return;
+    if (state.renameLastRetryStatus === 429 && state.renameNextRetryAt && Date.now() < state.renameNextRetryAt) return;
+    clearRenameRetryTimer();
+    void runRenameLoop();
+  }
+
+  function retryRenameNow(){
+    if (!state.active || state.skipLeaveGuard || state.halted === 'auth' || state.pendingRenameTitle === null) return;
+    clearRenameRetryTimer();
+    state.renameRetryAttempts = 0;
+    state.renameLastRetryStatus = 0;
+    state.renameRetryExhausted = false;
+    state.renameHint = '';
+    renderCloudBar();
+    void runRenameLoop();
+  }
+
+  function formatRenameNonRetryMessage(status, body){
+    let fallback = '标题没有改成。';
+    if (status === 400) fallback = '标题格式无效，没有改成。';
+    else if (status === 403) fallback = '没有权限修改标题，没有改成。';
+    else if (status === 404) fallback = '地图不存在或无权访问，标题没有改成。';
+    const raw = extractErrorMessage(body, fallback);
+    if (raw.includes('没有改成') || raw.includes('未修改') || raw.includes('没改成')) return raw;
+    return `${raw}，标题没有改成。`;
+  }
+
+  function runRenameLoop(){
+    if (state.renameInFlight) return state.renamePromise || Promise.resolve();
     state.renameInFlight = true;
     const loop = (async () => {
       try{
-        while (state.pendingRenameTitle !== null){
+        while (state.pendingRenameTitle !== null && state.active && !state.skipLeaveGuard && state.halted !== 'auth'){
           const targetTitle = state.pendingRenameTitle;
           state.pendingRenameTitle = null;
           let res;
@@ -1118,30 +1248,69 @@ const LiveDotCloud = (() => {
               method: 'PATCH',
               body: { title: targetTitle },
             });
-          }catch{
-            toast('网络异常，标题修改将在恢复后重试保存。');
-            if (state.pendingRenameTitle === null) break;
-            continue;
+          }catch(err){
+            if (state.skipLeaveGuard) break;
+            if (state.pendingRenameTitle !== null) continue;
+            const isTimeout = Boolean(err?.isTimeout);
+            scheduleRenameRetry({
+              targetTitle,
+              status: 0,
+              baseMessage: isTimeout ? '标题修改请求超时，尚未同步' : '网络异常，标题修改尚未同步',
+            });
+            break;
           }
+          if (state.skipLeaveGuard) break;
           if (res.status === 401){
-            try{ persistDraft(safeSerializeCurrent()); }catch{ state.draftFailed = true; state.barDismissedKey = ''; }
+            try{ persistDraft(safeSerializeCurrent(), { title: targetTitle }); }catch{ state.draftFailed = true; state.barDismissedKey = ''; }
+            clearSaveTimer();
+            clearRetryTimer();
+            resetRenameState();
             state.halted = 'auth';
-            setCloudStatus('auth', draftStatusMessage('登录已过期，标题修改尚未同步到列表。'));
-            state.pendingRenameTitle = null;
+            setCloudStatus('auth', draftStatusMessage('登录已过期，标题修改还没同步到云端列表，当前改动已暂存在本机。'));
+            break;
+          }
+          const nonRetryable = res.status === 400 || res.status === 403 || res.status === 404
+            || (res.status >= 400 && res.status < 500 && res.status !== 429);
+          if (nonRetryable){
+            if (state.pendingRenameTitle !== null) continue;
+            resetRenameState();
+            if (state.syncedTitle){
+              state.title = state.syncedTitle;
+              S.name = state.syncedTitle;
+              applyName();
+            }
+            toast(formatRenameNonRetryMessage(res.status, res.body));
+            renderCloudBar();
             break;
           }
           if (!res.ok){
-            toast(extractErrorMessage(res.body, '重命名同步失败，请稍后重试。'));
-            if (state.pendingRenameTitle === null) break;
-            continue;
+            const baseMessage = res.status === 429
+              ? extractErrorMessage(res.body, '修改标题过于频繁，尚未同步')
+              : extractErrorMessage(res.body, `服务器暂时异常（${res.status}），标题修改尚未同步`);
+            if (res.status !== 429 && state.pendingRenameTitle !== null) continue;
+            scheduleRenameRetry({
+              targetTitle,
+              status: res.status,
+              retryAfterMs: res.retryAfterMs,
+              baseMessage,
+            });
+            break;
           }
           if (typeof res.body?.updatedAt === 'string') state.cloudUpdatedAt = res.body.updatedAt;
+          const confirmedTitle = typeof res.body?.title === 'string' ? res.body.title : targetTitle;
+          state.syncedTitle = confirmedTitle;
+          clearRenameRetryTimer();
+          state.renameRetryAttempts = 0;
+          state.renameLastRetryStatus = 0;
+          state.renameRetryExhausted = false;
+          state.renameError = '';
           // 只在没有更新的改名排队时才回写 UI，避免旧响应覆盖新标题
-          if (state.pendingRenameTitle === null && typeof res.body?.title === 'string'){
-            state.title = res.body.title;
-            S.name = res.body.title;
+          if (state.pendingRenameTitle === null){
+            state.title = confirmedTitle;
+            S.name = confirmedTitle;
             applyName();
           }
+          renderCloudBar();
         }
       }finally{
         state.renameInFlight = false;
@@ -1150,6 +1319,29 @@ const LiveDotCloud = (() => {
     })();
     state.renamePromise = loop;
     return loop;
+  }
+
+  function rename(newTitle){
+    if (!state.active || !state.mapId || state.skipLeaveGuard) return Promise.resolve();
+    const trimmed = String(newTitle || '').trim().slice(0, 80);
+    if (!trimmed) return Promise.resolve();
+    state.title = trimmed;
+    state.pendingRenameTitle = trimmed;
+    state.renameRetryAttempts = 0;
+    state.renameRetryExhausted = false;
+    state.renameError = '';
+    if (state.halted === 'auth'){
+      try{ persistDraft(safeSerializeCurrent(), { title: trimmed }); }catch{ state.draftFailed = true; state.barDismissedKey = ''; }
+      setCloudStatus('auth', draftStatusMessage('登录已过期，标题修改还没同步到云端列表，当前改动已暂存在本机。'));
+      return Promise.resolve();
+    }
+    if (state.renameLastRetryStatus === 429 && state.renameNextRetryAt && Date.now() < state.renameNextRetryAt){
+      renderCloudBar();
+      return state.renamePromise || Promise.resolve();
+    }
+    clearRenameRetryTimer();
+    if (state.renameInFlight) return state.renamePromise || Promise.resolve();
+    return runRenameLoop();
   }
 
   function promptDraftRestore(draft, cloudDoc, cloudTitle, cloudVersion){
@@ -1306,6 +1498,7 @@ const LiveDotCloud = (() => {
 
     state.mapId = String(cloudData.id || state.mapId);
     state.title = cloudTitle;
+    state.syncedTitle = cloudTitle;
     state.version = cloudVersion;
     state.cloudUpdatedAt = cloudUpdatedAt;
     state.halted = '';
@@ -1316,6 +1509,7 @@ const LiveDotCloud = (() => {
     state.unackedHashes.clear();
     clearSaveTimer();
     clearRetryTimer();
+    resetRenameState();
     state.dirtySeq = 0;
     state.savedSeq = 0;
     state.lastSavedHash = semanticKey(cloudDoc);

@@ -70,3 +70,35 @@ test('sw.js fetch 监听逻辑不对 /api/* 和 /cloud/* 调 respondWith', async
   });
   assert.equal(appResponded, true, '/app.html 应由 sw.js 网络优先处理');
 });
+
+test('sw.js install 不自动 skipWaiting，且断网导航可回落缓存', async () => {
+  const listeners = {};
+  let skipWaitingCalled = false;
+  let installPromise = null;
+  const fakeSelf = {
+    addEventListener(type, fn) { listeners[type] = fn; },
+    skipWaiting() { skipWaitingCalled = true; },
+    clients: { claim() {} },
+  };
+  const cachedPage = new Response('<html>offline-shell</html>', { status: 200 });
+  const fakeCaches = {
+    open: async () => ({ addAll: async () => {}, put: async () => {} }),
+    keys: async () => [],
+    delete: async () => true,
+    match: async (req) => (req === './app.html' || String(req?.url || req).includes('/app.html') ? cachedPage : undefined),
+  };
+  const fn = new Function('self', 'location', 'caches', 'fetch', swJs);
+  fn(fakeSelf, { origin: 'https://example.com' }, fakeCaches, async () => { throw new TypeError('offline'); });
+
+  listeners.install({ waitUntil(p) { installPromise = p; } });
+  await installPromise;
+  assert.equal(skipWaitingCalled, false, 'install 阶段不得调用 skipWaiting()');
+
+  let responsePromise = null;
+  listeners.fetch({
+    request: { method: 'GET', url: 'https://example.com/app.html?cloud=abc', mode: 'navigate' },
+    respondWith(p) { responsePromise = p; },
+  });
+  const res = await responsePromise;
+  assert.equal(await res.text(), '<html>offline-shell</html>');
+});
