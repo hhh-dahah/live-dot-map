@@ -160,6 +160,21 @@ button, a {
   min-width: 0;
 }
 
+.topbar-right .home-link {
+  flex: none;
+  min-width: 44px;
+}
+
+@media (max-width: 440px) {
+  .topbar-right:has(.user-chip) .home-link {
+    padding-inline: 0;
+  }
+
+  .topbar-right:has(.user-chip) .home-link span {
+    display: none;
+  }
+}
+
 .user-chip {
   display: inline-flex;
   align-items: center;

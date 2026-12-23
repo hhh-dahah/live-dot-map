@@ -121,6 +121,10 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
             await visible(page.locator('#tour-welcome[open]'));
             await shot(page, '01-welcome');
             await hit(page.locator('#tour-welcome [data-action=start]'));
+            await visible(page.getByRole('dialog', { name: '项目，是你要做的一件事' }));
+            await hit(button(page, '下一步'));
+            await visible(page.getByRole('dialog', { name: '地图，是这件事的记忆' }));
+            await hit(button(page, '下一步'));
             const step = n => visible(page.locator(`#practice-tour[data-step="${n}"]`));
             await step(1);
             let drag;

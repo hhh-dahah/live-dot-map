@@ -631,21 +631,44 @@ function suite(browser, config, width) {
       await entry.waitForFunction(() => document.querySelector('#intro video')?.currentTime > 0);
       check(await clip.getAttribute('src') === `/media/s0-${mobile ? 'm' : 'd'}.mp4` &&
         await entry.locator('#brain-figure').count() === 0, 'incorrect-landing-media');
+      for (const [section, title, evidence] of [
+        ['#demo', '先把想法画下来', 'S1'],
+        ['#ai-memory', 'AI 记进同一张图', 'S2'],
+        ['#switch-ai', '换个 AI，接着聊', 'S3'],
+      ]) {
+        const band = entry.locator(section);
+        check(await band.getByRole('heading', { name: title, exact: true }).count() === 1 &&
+          await band.locator('video').count() === 1 &&
+          await band.locator('[data-evidence]').getAttribute('data-evidence') === evidence, 'incorrect-demo-section');
+      }
       if (shots) await entry.screenshot({ path: join(shots, `online-${width}-landing.png`) });
+      const home = entry.getByRole('link', { name: '首页', exact: true });
       mark('home-login-link');
       await hit(entry.locator('#landing-login'));
       await visible(entry.locator('#login-title'));
+      await guestNavigation(entry, () => hit(home));
       mark('home-register-link');
-      await guestHome();
       await hit(entry.locator('#landing-register'));
       await visible(entry.locator('#register-username'));
-      await guestHome();
+      await guestNavigation(entry, () => hit(home));
+      mark('concept-cards');
+      await guestNavigation(entry, () => hit(entry.locator('#hero-entry')));
+      await hit(entry.locator('#tour-welcome [data-action=start]'));
+      await visible(entry.getByRole('dialog', { name: '项目，是你要做的一件事' }));
+      if (shots) await entry.screenshot({ path: join(shots, `online-${width}-tour-project.png`), timeout: 6_000 });
+      await hit(button(entry, '下一步'));
+      await visible(entry.getByRole('dialog', { name: '地图，是这件事的记忆' }));
+      if (shots) await entry.screenshot({ path: join(shots, `online-${width}-tour-map.png`), timeout: 6_000 });
+      await hit(button(entry, '下一步'));
+      await visible(entry.locator('#practice-tour[data-step="1"]'));
+      await guestNavigation(entry, () => hit(button(entry, '退出练习')));
+      await guestNavigation(entry, () => hit(home));
       await guestNavigation(entry, () => hit(entry.locator('#hero-entry')));
       const direct = button(entry, '直接开始');
-      mark('skip-onboarding');
-      await visible(direct);
-      if (shots) await entry.screenshot({ path: join(shots, `online-${width}-onboarding.png`) });
-      await hit(direct);
+      mark('anonymous-canvas');
+      // The preceding practice already marked the welcome as seen.
+      check(!(await direct.isVisible()), 'onboarding-reopened-after-practice');
+      if (shots) await entry.screenshot({ path: join(shots, `online-${width}-anonymous-canvas.png`), timeout: 6_000 });
       await visible(entry.locator('#canvas-account'));
       mark('paint-three-nodes');
       for (let i = 0; i < 3; i++) {
@@ -684,9 +707,11 @@ function suite(browser, config, width) {
         !(await entry.locator('body').innerText()).includes('未登录'), 'landing-shows-guest-state');
       await go(entry, '/app.html');
       await visible(entry.locator('#canvas-account').filter({ hasText: '我的地图' }));
+      check(await home.getAttribute('href') === '/', 'missing-canvas-home');
       check(!(await entry.locator('#topbar').innerText()).includes('未登录'), 'canvas-shows-guest-state');
       mark('remove-anonymous-test-map');
       await go(entry, cloud('maps'));
+      check(await home.getAttribute('href') === '/', 'missing-maps-home');
       await remove(entry, newcomer, id);
     });
 

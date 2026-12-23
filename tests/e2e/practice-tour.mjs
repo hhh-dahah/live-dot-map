@@ -9,6 +9,8 @@ const app = await readFile(new URL('../../app.html', import.meta.url), 'utf8');
 const doc = JSON.parse(await readFile(new URL('../../agent-kit/map.template.json', import.meta.url), 'utf8'));
 const shots = process.env.G1_SCREENSHOTS;
 const videoDir = process.env.G1_VIDEO_TEMP;
+const projectTitle = '项目，是你要做的一件事';
+const mapTitle = '地图，是这件事的记忆';
 if (shots) await mkdir(shots, { recursive:true });
 const responseFor = (route, signedIn) => {
   const { pathname, origin } = new URL(route.request().url());
@@ -52,7 +54,7 @@ async function openContext(browser, touch, record = false){
 }
 
 for (const touch of [false,true]){
-  test(`five real steps with ${touch ? 'CDP touch' : 'mouse'}`, {timeout:40_000}, async () => {
+  test(`two concepts and five real steps with ${touch ? 'CDP touch' : 'mouse'}`, {timeout:40_000}, async () => {
     const browser = await chromium.launch({channel:'chrome',timeout:5000});
     try {
       const {ctx,page,viewport,errors,requests} = await openContext(browser,touch,true);
@@ -95,6 +97,20 @@ for (const touch of [false,true]){
       await shot('00-welcome');
       assert.deepEqual(requests.splice(0), [['GET', '/api/auth/me']]);
       await click(page.locator('#tour-welcome [data-action=start]'));
+      const concept = page.getByRole('dialog');
+      const next = concept.getByRole('button', {name:'下一步'});
+      const back = concept.getByRole('button', {name:'上一步'});
+      await concept.getByRole('heading', {name:projectTitle}).waitFor();
+      assert.equal(await back.isDisabled(),true);
+      assert.equal(await page.locator('#canvas-home').count(),0);
+      await shot('00-project');
+      await click(next);
+      await concept.getByRole('heading', {name:mapTitle}).waitFor();
+      await shot('00-map');
+      await click(back);
+      await concept.getByRole('heading', {name:projectTitle}).waitFor();
+      await click(next);
+      await click(next);
       await step(1);
       await shot('01-pan');
       if (!touch) await click(page.locator('[data-tool=hand]'));
@@ -123,6 +139,11 @@ for (const touch of [false,true]){
       await page.getByRole('heading',{name:'学会了，开始你的第一张地图'}).waitFor();
       await page.getByRole('link',{name:touch ? '登录并新建' : '新建地图'}).waitFor();
       await shot('06-done');
+      await page.goto(base+'/app.html?tour=1&next=%2Fcloud%2F%23%2Fmaps');
+      await click(concept.getByRole('button', {name:'跳过'}));
+      await step(1);
+      await click(page.getByRole('button', {name:'退出练习'}));
+      await page.waitForURL(base+'/cloud/#/maps');
       assert.deepEqual(requests,[['GET','/api/auth/me']]);
       assert.deepEqual(await page.evaluate(() => window.draftAccesses),[]);
       assert.deepEqual(errors,[]);
@@ -148,7 +169,11 @@ test('practice exit, replay, refresh, rotation, keyboard, skips and storage isol
     const popup = ctx.waitForEvent('page');
     await page.getByText('新手引导',{exact:true}).click();
     const replay = await popup;
-    await replay.locator('#practice-tour').waitFor();
+    await replay.getByRole('dialog',{name:projectTitle}).waitFor();
+    await replay.getByRole('button',{name:'下一步'}).press('Enter');
+    await replay.getByRole('dialog',{name:mapTitle}).waitFor();
+    await replay.keyboard.press('Escape');
+    await replay.waitForURL(base+'/app.html');
     await replay.close();
     await page.locator('[data-tool=node]').click();
     await page.mouse.click(110,220);
@@ -160,6 +185,11 @@ test('practice exit, replay, refresh, rotation, keyboard, skips and storage isol
     await other.goto(base+'/app.html?tour=1&cloud=existing&token=ignore&next=%2Fapp.html');
     const skip = other.getByRole('button',{name:'跳过',exact:true});
     const otherStep = n => other.locator(`#practice-tour[data-step="${n}"]`).waitFor();
+    await other.getByRole('dialog',{name:projectTitle}).waitFor();
+    assert.equal(await other.evaluate(() => document.activeElement.id),'tour-concept-title');
+    await other.keyboard.press('Tab');
+    assert.ok(await other.evaluate(() => document.activeElement.closest('#tour-concept')));
+    await skip.click();
     await otherStep(1);
     await other.emulateMedia({reducedMotion:'reduce'});
     assert.equal(await other.locator('.tour-pointer').evaluate(el => getComputedStyle(el).animationName),'none');
@@ -174,7 +204,9 @@ test('practice exit, replay, refresh, rotation, keyboard, skips and storage isol
     await skip.press('Enter'); await otherStep(2);
     await other.getByRole('button',{name:'上一步'}).click(); await otherStep(1);
     await skip.click(); await otherStep(2);
-    await other.reload(); await otherStep(1);
+    await other.reload();
+    await other.getByRole('dialog',{name:projectTitle}).waitFor();
+    await skip.click(); await otherStep(1);
     await skip.click(); await otherStep(2);
     await skip.click(); await otherStep(3);
     await other.locator('[data-tool=edge]').click();
@@ -195,6 +227,7 @@ test('practice exit, replay, refresh, rotation, keyboard, skips and storage isol
     assert.equal(await page.evaluate(() => localStorage.getItem('live-dot-map:map')),draft);
     assert.equal(await page.evaluate(() => undoStack.length),originalHistory);
     await page.goto(base+'/app.html?tour=1&next='+encodeURIComponent('//example.test'));
+    await page.getByRole('button',{name:'跳过',exact:true}).click();
     await step(1);
     const assist = page.getByRole('button',{name:'帮我做这一步'});
     assert.equal(await assist.isVisible(),false);
@@ -224,5 +257,32 @@ test('practice exit, replay, refresh, rotation, keyboard, skips and storage isol
     assert.deepEqual(requests.filter(([method]) => method !== 'GET'),[]);
     assert.deepEqual(errors,[]);
     await ctx.close();
+  } finally { await browser.close(); }
+});
+
+test('canvas home is available only online outside practice', {timeout:25_000}, async () => {
+  const browser = await chromium.launch({channel:'chrome',timeout:5000});
+  try {
+    const page = await browser.newPage({serviceWorkers:'block'});
+    page.setDefaultTimeout(4000);
+    page.setDefaultNavigationTimeout(6000);
+    await page.route(base+'/**', route => route.request().url() === base+'/'
+      ? route.fulfill({contentType:'text/html',body:'<title>首页</title>'})
+      : responseFor(route,false));
+    const home = page.getByRole('link',{name:'首页',exact:true});
+    await page.goto(base+'/app.html?blank=1');
+    assert.equal(await page.locator('#canvas-home').count(),0);
+    await page.goto(new URL('../../app.html?blank=1',import.meta.url).href);
+    assert.equal(await page.locator('#canvas-home').count(),0);
+    await page.addInitScript(() => {
+      window.__LIVEDOT_FORCE_ONLINE__ = true;
+      localStorage.setItem('dotmap-tour-seen:v1','1');
+    });
+    await page.goto(base+'/app.html?blank=1');
+    await home.click();
+    await page.waitForURL(base+'/');
+    await page.goto(base+'/app.html?tour=1');
+    await page.getByRole('dialog',{name:projectTitle}).waitFor();
+    assert.equal(await page.locator('#canvas-home').count(),0);
   } finally { await browser.close(); }
 });

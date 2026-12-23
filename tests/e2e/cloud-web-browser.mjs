@@ -136,7 +136,7 @@ function createMockServer() {
     });
   `;
   const freshSw = `
-    const CACHE = 'live-dot-map-v9';
+    const CACHE = 'live-dot-map-v10';
     self.addEventListener('message', e => { if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting(); });
     self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
     self.addEventListener('fetch', e => {
@@ -714,6 +714,10 @@ test('cloud-web 浏览器端到端验收与截图', { timeout: 90_000 }, async (
     await tourPage.waitForURL('**/cloud/#/maps');
     assert.equal(state.createdPayloads.length, count);
     await tourPage.getByRole('link', {name:'先跟着做一遍'}).click();
+    await tourPage.getByRole('dialog', {name:'项目，是你要做的一件事'}).waitFor();
+    await tourPage.getByRole('button', {name:'下一步'}).click();
+    await tourPage.getByRole('dialog', {name:'地图，是这件事的记忆'}).waitFor();
+    await tourPage.getByRole('button', {name:'下一步'}).click();
     const skip = tourPage.getByRole('button', {name:'跳过',exact:true});
     for (let step = 1; step <= 5; step++){
       await tourPage.locator(`#practice-tour[data-step="${step}"]`).waitFor();
@@ -727,6 +731,8 @@ test('cloud-web 浏览器端到端验收与截图', { timeout: 90_000 }, async (
     assert.equal(state.createdPayloads.length, count + 1);
     state.authenticated = false;
     await tourPage.goto(`${baseUrl}/app.html?tour=1`);
+    await tourPage.getByRole('dialog', {name:'项目，是你要做的一件事'}).waitFor();
+    await skip.click();
     for (let step = 1; step <= 5; step++){
       await tourPage.locator(`#practice-tour[data-step="${step}"]`).waitFor();
       await skip.click();

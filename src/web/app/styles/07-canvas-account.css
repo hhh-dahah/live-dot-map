@@ -1,3 +1,14 @@
+#canvas-home{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:44px;min-height:44px;
+  flex:none;box-sizing:border-box;padding:0 10px;border:1px solid var(--border);border-radius:8px;
+  background:var(--bg);color:var(--fg);font-size:13px;font-weight:600;
+  text-decoration:none;white-space:nowrap;pointer-events:auto
+}
+#canvas-home svg{width:18px;height:18px;flex:none}
+#canvas-home:hover{background:var(--surface-hover)}
+#canvas-home:focus-visible{outline:3px solid var(--focus,var(--accent));outline-offset:2px}
+#topbar:has(>#canvas-home)>#project-pill{max-width:max(calc(50% - 224px), 38px)}
+
 #canvas-account {
   display:inline-flex;align-items:center;justify-content:center;min-height:44px;
   flex:none;margin-left:auto;padding:0 12px;border-radius:8px;
@@ -18,9 +29,14 @@ body:has(#canvas-login-hint) #tool-hint{visibility:hidden}
 }
 #status-popover .sp-actions{flex-wrap:wrap}
 @media (max-width:820px), (pointer:coarse) and (max-width:940px), (pointer:coarse) and (max-height:500px) {
-  #topbar:has(>#canvas-account){flex-wrap:wrap}
-  #topbar:has(>#canvas-account)>#project-pill{flex:0 1 auto;max-width:calc(100% - 124px)}
-  #topbar:has(>#canvas-account)>#toolbar{position:relative;left:auto;transform:none;order:1;margin-right:100%}
+  #topbar:has(>#canvas-home){display:grid;grid-template-columns:auto minmax(0,1fr) auto;justify-content:stretch}
+  #topbar:has(>#canvas-home)>#project-pill{max-width:100%;justify-self:start}
+  #topbar:has(>#canvas-home)>#toolbar{position:relative;left:auto;transform:none;grid-column:1/-1;justify-self:start}
+  #topbar>#canvas-account{grid-column:3;grid-row:1}
+}
+@media (max-width:440px){
+  #canvas-home{padding:0}
+  #canvas-home span{display:none}
 }
 @media (pointer:coarse){
   #canvas-login-hint .sp-btn,#status-popover .sp-btn{min-height:44px}

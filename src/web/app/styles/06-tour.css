@@ -16,8 +16,23 @@
 .tour-card :is(button,a):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .tour-card h2:focus{outline:none}
 .tour-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-#tour-welcome{z-index:100;margin:auto;max-height:calc(100dvh - 32px);overflow:auto}
-#tour-welcome::backdrop,.tour-complete{background:rgba(27,27,31,.44)}
+#tour-welcome,#tour-concept{z-index:100;margin:auto;max-height:calc(100dvh - 32px);overflow:auto}
+#tour-welcome::backdrop,#tour-concept::backdrop,.tour-complete{background:rgba(27,27,31,.44)}
+#tour-concept .tour-actions .tour-primary{margin-left:auto}
+.tour-concept-art{display:block;width:100%;max-height:190px;margin-bottom:16px}
+.tour-concept-art text{fill:var(--fg);font-size:13px}
+.tour-concept-art .concept-project-name{font-weight:600}
+.concept-canvas{fill:var(--surface-hover);stroke:var(--border)}
+.concept-divider{stroke:var(--border)}
+.concept-folder{fill:none;stroke:var(--muted);stroke-linejoin:round}
+.concept-node{fill:var(--bg);stroke:var(--fg);stroke-width:2}
+.concept-goal{text-anchor:middle;dominant-baseline:central;font-weight:600}
+.concept-status{dominant-baseline:central}
+.concept-success,.concept-failed{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.concept-success{stroke:var(--success)}
+.concept-failed{stroke:var(--danger)}
+.concept-dashed{stroke-dasharray:8 6}
+.concept-end{fill:var(--bg)}
 .tour-graph{width:150px;height:52px;display:block;margin-bottom:10px;overflow:visible;color:var(--accent)}
 .tour-graph path,.tour-graph circle{stroke:currentColor;stroke-width:2;fill:var(--bg)}
 .tour-graph path{fill:none;stroke-dasharray:1;animation:tour-line 3s ease-in-out infinite}

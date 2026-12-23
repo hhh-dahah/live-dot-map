@@ -482,6 +482,15 @@ const CanvasAccount = (() => {
   let button = null;
   const offersLoginHint = () => online && !cloud && !signedIn && !q.has('demo') && !q.has('stress');
   if (online){
+    const home = document.createElement('a');
+    home.id = 'canvas-home';
+    home.href = '/';
+    home.setAttribute('aria-label', '首页');
+    home.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
+      stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m3 10 9-7 9 7M5 9v11h5v-6h4v6h5V9"/>
+    </svg><span>首页</span>`;
+    $('#project-pill').before(home);
     button = document.createElement('a');
     button.id = 'canvas-account';
     button.className = 'sp-btn primary';

@@ -8,6 +8,7 @@ const tourCopy = {
   localHelp: '本机帮助',
   example: '练习目标',
   exampleEdge: '练习方案',
+  next: '下一步',
   back: '上一步',
   skip: '跳过',
   exit: '退出练习',
@@ -18,6 +19,10 @@ const tourCopy = {
   loginCreate: '登录并新建',
   noLogin: '先不登录，直接用',
   saved: '以后可以在这里查看保存状态。练习不会保存。',
+  concepts: [
+    ['项目，是你要做的一件事', '比如做一个网站、写一篇论文。'],
+    ['地图，是这件事的记忆', '目标、试过的方案和结果，都画在上面。'],
+  ],
   steps: [
     ['拖动空白处，看看四周', '选手掌工具，按住左键拖动。平时也可以滚轮平移。', '单指拖动空白处，双指开合可以缩放。', 'pan'],
     ['添加一个目标', '选节点工具，再点击空白处。', '点节点工具，再轻点空白处。', 'tap'],
@@ -96,6 +101,79 @@ function showGuide(manual){
 
 let practicePanFinished = () => {};
 let practiceCanHold = () => false;
+
+function tourConceptArt(project){
+  return `<svg class="tour-concept-art" viewBox="0 0 320 166" role="img"
+    aria-label="${project ? '做一个网站的项目卡，里面是一张地图' : '目标节点连着两条方案线，实线方案成功，虚线方案失败'}">
+    <rect class="concept-canvas" x="1" y="1" width="318" height="164" rx="12"/>
+    ${project ? `<path class="concept-divider" d="M1 35h318"/>
+      <path class="concept-folder" d="M14 15h6l2 2h7v10H14z"/>
+      <text class="concept-project-name" x="38" y="24">做一个网站</text>` : ''}
+    <g transform="${project ? 'translate(32 36) scale(.8)' : 'translate(0 8)'}">
+      <path class="concept-success" d="M88 62Q132 34 182 34"/>
+      <path class="concept-failed concept-dashed" d="M88 86Q132 114 182 114"/>
+      <path class="concept-success" d="m177 30 5 4-5 4"/>
+      <path class="concept-failed" d="m177 110 5 4-5 4"/>
+      <circle class="concept-node" cx="62" cy="74" r="29"/>
+      <text x="62" y="74" class="concept-goal">目标</text>
+      <circle class="concept-success concept-end" cx="199" cy="34" r="12"/>
+      <path class="concept-success" d="m194 34 3 3 6-6"/>
+      <circle class="concept-failed concept-end" cx="199" cy="114" r="12"/>
+      <path class="concept-failed" d="m195 110 8 8m0-8-8 8"/>
+      <text x="222" y="34" class="concept-status">方案成功</text>
+      <text x="222" y="114" class="concept-status">方案失败</text>
+    </g>
+  </svg>`;
+}
+
+function showTourConcepts(begin, exit){
+  const card = document.createElement('dialog');
+  card.id = 'tour-concept';
+  card.className = 'tour-card';
+  card.setAttribute('aria-labelledby', 'tour-concept-title');
+  card.setAttribute('aria-describedby', 'tour-concept-desc');
+  card.innerHTML = `<div class="tour-concept-picture"></div>
+    <h2 id="tour-concept-title" tabindex="-1" autofocus></h2>
+    <p id="tour-concept-desc"></p>
+    <div class="tour-actions">
+      <button type="button" data-action="back">${tourCopy.back}</button>
+      <button type="button" data-action="skip">${tourCopy.skip}</button>
+      <button type="button" data-action="next" class="tour-primary">${tourCopy.next}</button>
+    </div>`;
+  const title = card.querySelector('h2');
+  const desc = card.querySelector('p');
+  const picture = card.querySelector('.tour-concept-picture');
+  const back = card.querySelector('[data-action=back]');
+  let index = 0;
+  function showConcept(page){
+    index = page;
+    const copy = tourCopy.concepts[index];
+    title.textContent = copy[0];
+    desc.textContent = copy[1];
+    picture.innerHTML = tourConceptArt(index === 0);
+    back.disabled = index === 0;
+    title.focus({preventScroll:true});
+  }
+  function beginPractice(){
+    card.close();
+    card.remove();
+    begin();
+  }
+  back.onclick = () => showConcept(0);
+  card.querySelector('[data-action=skip]').onclick = beginPractice;
+  card.querySelector('[data-action=next]').onclick = () => {
+    if (index === 0) showConcept(1);
+    else beginPractice();
+  };
+  card.addEventListener('cancel', event => {
+    event.preventDefault();
+    exit();
+  });
+  showConcept(0);
+  document.body.append(card);
+  card.showModal();
+}
+
 function startPracticeTour(){
   const online = window.LiveDotEnv.isOnline();
   const rawNext = new URLSearchParams(location.search).get('next');
@@ -106,6 +184,10 @@ function startPracticeTour(){
   const exit = () => location.replace(location.protocol === 'file:' || destination.searchParams.has('tour')
     ? cleanEntry.href : destination.href);
   markTourSeen();
+  showTourConcepts(() => startPracticeSteps(online, cleanEntry, exit), exit);
+}
+
+function startPracticeSteps(online, cleanEntry, exit){
   S = blankMapState();
   S.name = tourCopy.practice;
   const example = {id:'n1', num:'01', name:tourCopy.example, type:'目标', kind:'goal', route:'r1', x:0, y:0, r:34};
