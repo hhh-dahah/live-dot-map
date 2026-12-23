@@ -296,6 +296,7 @@ const LiveDotUI = (() => {
       return;
     }
     close();
+    $('#canvas-login-hint')?.remove();
     const pop = document.createElement('div');
     pop.id = 'status-popover';
     pop.className = 'status-popover';
@@ -478,6 +479,7 @@ const CanvasAccount = (() => {
   let signedIn = false;
   let noticeShown = false;
   let button = null;
+  const offersLoginHint = () => online && !cloud && !signedIn && !q.has('demo') && !q.has('stress');
   if (online){
     button = document.createElement('a');
     button.id = 'canvas-account';
@@ -496,9 +498,13 @@ const CanvasAccount = (() => {
       fetch('/api/auth/me', { credentials:'same-origin', cache:'no-store', signal:controller.signal })
         .then(response => response.ok ? response.json() : null)
         .then(user => {
-          signedIn = Boolean(user?.id);
-          button.textContent = signedIn ? '我的地图' : '登录 / 注册';
-          button.href = signedIn ? '/cloud/#/maps' : (cloud ? window.LiveDotCloud.loginUrl() : '/cloud/#/login');
+          if (user?.id){
+            window.LiveDotCanvasAccount?.signedIn();
+            return;
+          }
+          signedIn = false;
+          button.textContent = '登录 / 注册';
+          button.href = '/cloud/#/login';
         })
         .catch(() => {})
         .finally(() => clearTimeout(timer));
@@ -513,6 +519,7 @@ const CanvasAccount = (() => {
   return {
     signedIn(){
       signedIn = true;
+      $('#canvas-login-hint')?.remove();
       if (!button) return;
       button.textContent = '我的地图';
       button.href = '/cloud/#/maps';
@@ -522,8 +529,9 @@ const CanvasAccount = (() => {
       LiveDotUI.showOnlineUnauth(button, false);
       return true;
     },
+    offersLoginHint,
     nodeAdded(){
-      if (!online || cloud || signedIn || noticeShown || S.nodes.length !== 3 || q.has('demo') || q.has('stress')) return;
+      if (!offersLoginHint() || noticeShown || S.nodes.length !== 3) return;
       try {
         if (localStorage.getItem('dotmap-third-node-login') === '1') return;
         localStorage.setItem('dotmap-third-node-login', '1');
@@ -542,7 +550,6 @@ const CanvasAccount = (() => {
       dismiss.addEventListener('click', () => hint.remove());
       hint.append(text, dismiss);
       document.body.append(hint);
-      button.addEventListener('click', () => hint.remove(), { once:true });
     },
   };
 })();

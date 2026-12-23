@@ -4,8 +4,9 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium, expect } from '@playwright/test';
+import { launchStack, proxyPort } from './cloud-preview-stack.mjs';
 
-const base = 'http://127.0.0.1:8798';
+const base = `http://127.0.0.1:${proxyPort}`;
 const app = `${base}/app.html`;
 const maps = `${base}/cloud/#/maps`;
 const shots = process.env.L3_SCREENSHOTS;
@@ -13,7 +14,11 @@ const template = JSON.parse(await readFile(new URL('../../agent-kit/map.template
 expect.configure({ timeout: 7000 });
 
 test('L3 account entry against the isolated local proxy', { timeout: 160_000 }, async t => {
+  assert.equal(process.env.I1_TARGET, 'l3', 'Set I1_TARGET=l3 for the L3 fixture');
   if (shots) await mkdir(shots, { recursive: true });
+  const stack = await launchStack();
+  t.after(() => stack.close());
+  if (process.env.L3_BACKEND_OFF === '1') await stack.stopBackend();
   const browser = await chromium.launch({ channel: 'chrome', args: ['--no-proxy-server'] });
   try {
     for (const width of [1440, 390]) {
@@ -43,6 +48,7 @@ test('L3 account entry against the isolated local proxy', { timeout: 160_000 }, 
           const response = page.waitForResponse(r => r.request().method() === 'POST' && r.url() === `${base}/api/auth/${mode}`);
           await hit(page.locator('button[type=submit]'));
           assert.equal((await response).status(), mode === 'register' ? 201 : 200);
+          if (mode === 'register') stack.accounts.push(user);
         }
         async function paint(page, fromHome = false, count = 3) {
           if (fromHome) {
@@ -90,6 +96,12 @@ test('L3 account entry against the isolated local proxy', { timeout: 160_000 }, 
           await go(first, base);
           await expect(first.locator('#landing-login')).toHaveAttribute('href', '/cloud/#/login');
           await expect(first.locator('#landing-register')).toBeInViewport();
+          const clip = first.locator('#intro video');
+          await clip.scrollIntoViewIfNeeded();
+          await expect.poll(() => clip.evaluate(video => video.currentTime)).toBeGreaterThan(0);
+          await expect(clip).toHaveAttribute('src', `/media/s0-${mobile ? 'm' : 'd'}.mp4`);
+          await expect(first.locator('#brain-figure')).toHaveCount(0);
+          await shot(first, '00-second-screen');
           await first.evaluate(() => window.scrollBy(0, innerHeight * 1.5));
           await expect(first.locator('#landing-register')).toBeInViewport();
           await hit(first.locator('#landing-register'));
@@ -104,10 +116,20 @@ test('L3 account entry against the isolated local proxy', { timeout: 160_000 }, 
           const toolBox = await page.locator('#toolbar').boundingBox();
           assert.ok(toolBox.x + toolBox.width <= accountBox.x || accountBox.y + accountBox.height <= toolBox.y,
             'the account entry must not overlap the toolbar');
-          await expect(page.locator('#canvas-login-hint')).toContainText('登录后可以保存这张地图');
+          const hint = page.locator('#canvas-login-hint');
+          await expect(hint).toHaveText(/登录后可以保存这张地图/);
+          await expect(page.locator('#toast.on').filter({ hasText: '登录后可跨设备保存' })).toHaveCount(0);
+          await expect(page.locator('#tool-hint')).toHaveCSS('visibility', 'hidden');
+          const hintBox = await hint.boundingBox();
+          for (const box of [accountBox, toolBox, await page.locator('#panel.on').boundingBox()]) {
+            assert.ok(box && (hintBox.x + hintBox.width <= box.x || box.x + box.width <= hintBox.x
+              || hintBox.y + hintBox.height <= box.y || box.y + box.height <= hintBox.y),
+            'the login hint must not overlap the login button, toolbar, or node panel');
+          }
           await shot(page, '02-three-nodes');
           await hit(page.locator('#canvas-login-hint button'));
           await expect(page.locator('#canvas-login-hint')).toHaveCount(0);
+          await expect(page.locator('#tool-hint')).toHaveCSS('visibility', 'visible');
           await page.keyboard.press(mobile ? 'Meta+s' : 'Control+s');
           await expect(page.locator('#status-popover')).toBeVisible();
           const download = page.waitForEvent('download');

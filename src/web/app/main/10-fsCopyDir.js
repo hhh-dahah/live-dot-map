@@ -136,7 +136,9 @@ function scheduleSave(){
         if (draftStatus && (draftStatus.failed || !draftStatus.canSave)){
           toast('浏览器禁止存储或空间已满，现在刷新页面会丢失内容。');
         } else if (window.LiveDotEnv?.isOnline?.()){
-          toast('内容暂时只存在这个浏览器里，登录后可跨设备保存。');
+          if (!window.LiveDotCanvasAccount?.offersLoginHint()){
+            toast('内容暂时只存在这个浏览器里，登录后可跨设备保存。');
+          }
         } else {
           toast('内容暂时只存在这个浏览器里，选择项目后才会写入文件夹。');
         }
