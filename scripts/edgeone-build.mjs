@@ -26,11 +26,13 @@ for (const file of [
 if (!existsSync(resolve(output, 'cloud', 'index.html'))) {
   throw new Error('缺少 .edgeone-deploy/cloud/index.html，请先运行 npm run build:cloud');
 }
-const [publishedApp, rootApp] = await Promise.all([
-  readFile(resolve(output, 'app.html')),
-  readFile(resolve(root, 'app.html')),
-]);
-if (!publishedApp.equals(rootApp)) {
-  throw new Error('.edgeone-deploy/app.html differs from root app.html');
+for (const file of ['app.html', 'sw.js']) {
+  const [published, source] = await Promise.all([
+    readFile(resolve(output, file)),
+    readFile(resolve(root, file)),
+  ]);
+  if (!published.equals(source)) {
+    throw new Error(`.edgeone-deploy/${file} differs from root ${file}`);
+  }
 }
 console.log('EdgeOne static output prepared: release-only binaries excluded, /cloud/ verified');

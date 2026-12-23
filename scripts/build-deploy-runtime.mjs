@@ -19,6 +19,7 @@ await writeFile(resolve(deploy, '.assetsignore'), [
   '',
 ].join('\n'), 'utf8');
 await buildApp({ input: resolve(root, 'app.html'), output: resolve(deploy, 'app.html') });
+await cp(resolve(root, 'sw.js'), resolve(deploy, 'sw.js'));
 await build({
   entryPoints: [resolve(root, 'src/cli/livedot.ts')],
   outfile: resolve(deploy, 'livedot.mjs'),
