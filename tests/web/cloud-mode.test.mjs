@@ -24,7 +24,7 @@ test('云端模块源文件不使用 innerHTML，并携带 CSRF 头与安全路�
 });
 
 test('sw.js 升级缓存版本且放行 /api/* 与 /cloud/', () => {
-  assert.match(swJs, /const CACHE = 'live-dot-map-v11'/);
+  assert.match(swJs, /const CACHE = 'live-dot-map-v12'/);
   assert.match(swJs, /url\.pathname === '\/api' \|\| url\.pathname\.startsWith\('\/api\/'\)/);
   assert.match(swJs, /url\.pathname === '\/cloud' \|\| url\.pathname\.startsWith\('\/cloud\/'\)/);
 });

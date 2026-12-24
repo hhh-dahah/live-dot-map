@@ -34,7 +34,7 @@ export function parseImportedMapText(rawText, fileName = '', options = {}) {
 
   let prepared;
   try {
-    prepared = prepareFallbackDocument(parsed, { now: options.now });
+    prepared = prepareFallbackDocument(parsed, { now: options.now, documentMarkdown:true });
   } catch (err) {
     throw new Error(err?.message || '地图文件结构不符合要求');
   }

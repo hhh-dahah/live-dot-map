@@ -126,7 +126,8 @@ test('导入 JSON 支持 v1 迁移、v2 直通、并拒绝非法/未来版本/�
     name: '',
     updatedAt: '2026-12-20',
     routes: [{ id: 'r1', name: '主路线', source: null, main: true }],
-    nodes: [{ id: 'n1', num: '01', name: '起点', type: '目标', route: 'r1', x: 0, y: 0 }],
+    nodes: [{ id: 'n1', num: '01', name: '起点', type: '目标', route: 'r1', x: 0, y: 0,
+      markdownFiles: [{ name:'补充.md', body:'正文' }, { name:'补充.MD', body:'另一篇' }, { name:'坏数据' }] }],
     edges: [],
     anns: [],
   };
@@ -135,6 +136,9 @@ test('导入 JSON 支持 v1 迁移、v2 直通、并拒绝非法/未来版本/�
   assert.equal(imported.title, '我的路线');
   assert.equal(imported.document.version, 2);
   assert.equal(validateMapDocument(imported.document).ok, true);
+  assert.deepEqual(imported.document.nodes[0].markdownFiles, [
+    { name:'补充.md', body:'正文' }, { name:'补充 (2).md', body:'另一篇' },
+  ]);
 
   assert.throws(() => parseImportedMapText('', 'a.json'), /为空/);
   assert.throws(() => parseImportedMapText('{bad json', 'a.json'), /JSON 格式不正确/);

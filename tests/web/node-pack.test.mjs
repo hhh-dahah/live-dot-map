@@ -69,6 +69,8 @@ test('导入重新编号：接着目标地图的计数往下编，连线、标�
   const document = sourceDocument();
   document.nodes[0].markdownBody = '# 节点正文';
   document.edges[0].markdownBody = '# 方案正文';
+  document.nodes[0].markdownFiles = [{ name:'节点资料.md', body:'保留节点资料' }];
+  document.edges[0].markdownFiles = [{ name:'方案资料.md', body:'保留方案资料' }];
   const extracted = extractScopeDocument(document, collectNodeScope(document, 'n1', { downstream: true }));
   const result = remapNodePack(extracted, {
     counters: { nextNum: 3, nextEdge: 2, nextAnn: 9 },
@@ -80,6 +82,9 @@ test('导入重新编号：接着目标地图的计数往下编，连线、标�
   assert.equal(result.rootId, 'n3');
   assert.equal(result.nodes[0].markdownBody, '# 节点正文');
   assert.equal(result.edges.find(edge => edge.id === 'e2').markdownBody, '# 方案正文');
+  assert.deepEqual(result.nodes[0].markdownFiles, document.nodes[0].markdownFiles);
+  assert.notEqual(result.nodes[0].markdownFiles, document.nodes[0].markdownFiles);
+  assert.deepEqual(result.edges.find(edge => edge.id === 'e2').markdownFiles, document.edges[0].markdownFiles);
   assert.deepEqual(result.nodes.map((node) => [node.x, node.y]), [[1000, 500], [1100, 500], [1200, 500]]);
   assert.ok(result.nodes.every((node) => node.route === null && node.md === undefined), '目标地图没有的路线要清空，md 交给序列化层按新图重建');
   const edges = Object.fromEntries(result.edges.map((edge) => [edge.name, [edge.id, edge.from, edge.to]]));

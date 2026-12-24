@@ -496,12 +496,12 @@ onBeforeUnmount(() => {
     <!-- 空列表 -->
     <section v-else-if="maps.length === 0" class="state-card" aria-labelledby="empty-title">
       <svg width="160" height="72" viewBox="0 0 160 72" fill="none" aria-hidden="true" style="display: block; margin: 0 auto;">
-        <path d="M24 46 C 54 16, 102 58, 136 26" stroke="#c9c7df" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="5 6" />
-        <circle cx="24" cy="46" r="10" fill="#ebeaff" stroke="#6965db" stroke-width="2.5" />
-        <circle cx="24" cy="46" r="3.5" fill="#6965db" />
-        <circle cx="80" cy="36" r="7" fill="#ffffff" stroke="#c9c7df" stroke-width="2.2" />
-        <circle cx="136" cy="26" r="10" fill="#ffffff" stroke="#c9c7df" stroke-width="2.2" stroke-dasharray="4 3" />
-        <path d="M136 22.5v7M132.5 26h7" stroke="#6965db" stroke-width="2" stroke-linecap="round" />
+        <path d="M24 46 C 54 16, 102 58, 136 26" stroke="var(--line-strong)" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="5 6" />
+        <circle cx="24" cy="46" r="10" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2.5" />
+        <circle cx="24" cy="46" r="3.5" fill="var(--accent)" />
+        <circle cx="80" cy="36" r="7" fill="var(--card)" stroke="var(--line-strong)" stroke-width="2.2" />
+        <circle cx="136" cy="26" r="10" fill="var(--card)" stroke="var(--line-strong)" stroke-width="2.2" stroke-dasharray="4 3" />
+        <path d="M136 22.5v7M132.5 26h7" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" />
       </svg>
 
       <h2 id="empty-title">还没有云端地图</h2>

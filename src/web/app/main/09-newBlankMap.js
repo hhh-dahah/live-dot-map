@@ -205,7 +205,7 @@ function queueReadOnlyRestore(){
 }
 function acceptMapDocument(document, source='import'){
   if (!window.LiveDotFallback) throw new Error('地图兼容层尚未就绪');
-  const prepared = window.LiveDotFallback.prepareFallbackDocument(document);
+  const prepared = window.LiveDotFallback.prepareFallbackDocument(document, { documentMarkdown:usesDocumentMarkdown() });
   abortTouch();
   const previousView = S.view;
   IO.sourceDocument = JSON.parse(JSON.stringify(prepared.document));

@@ -30,6 +30,48 @@ function samePayload(left, right) {
   return JSON.stringify(strip(left)) === JSON.stringify(strip(right));
 }
 
+export function documentMarkdownName(value) {
+  const name = value.trim().replace(/\.md$/i, '');
+  if (!name.trim() || /^\.+$/.test(name)) throw new Error('请输入文件名');
+  if (/[<>:"/\\|?*\x00-\x1f\x7f\uD800-\uDFFF]/u.test(name) || /[.\s]$/.test(name)
+    || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name)) {
+    throw new Error('文件名含非法字符、路径分隔符或保留名称');
+  }
+  if (name.toLowerCase() === 'index') throw new Error('index.md 是主文档，请使用其他文件名');
+  return name + '.md';
+}
+
+function normalizeDocumentMarkdownFiles(document) {
+  for (const collection of ['nodes', 'edges']) {
+    if (!Array.isArray(document[collection])) continue;
+    for (const item of document[collection]) {
+      if (!item || typeof item !== 'object' || !Object.hasOwn(item, 'markdownFiles')) continue;
+      const accepted = [];
+      for (const file of Array.isArray(item.markdownFiles) ? item.markdownFiles : []) {
+        if (typeof file?.name !== 'string' || typeof file.body !== 'string') continue;
+        try { accepted.push({ name: documentMarkdownName(file.name), body: file.body }); }
+        catch { /* 无法成为补充文件的记录不进入编辑器。 */ }
+      }
+      const reserved = new Set(accepted.map(file => file.name.toLowerCase()));
+      const used = new Set();
+      const nextSuffix = new Map();
+      for (const file of accepted) {
+        const key = file.name.toLowerCase();
+        if (used.has(key)) {
+          const stem = file.name.slice(0, -3);
+          let suffix = nextSuffix.get(key) ?? 2;
+          do { file.name = `${stem} (${suffix++}).md`; } while (reserved.has(file.name.toLowerCase()));
+          nextSuffix.set(key, suffix);
+          reserved.add(file.name.toLowerCase());
+        }
+        used.add(key);
+      }
+      if (accepted.length) item.markdownFiles = accepted;
+      else delete item.markdownFiles;
+    }
+  }
+}
+
 /**
  * 为双击 app.html 的降级路径准备地图：v1 迁移为 v2，v2 校验后加载，
  * 未知未来版本只允许浏览并保留原始文档。
@@ -39,6 +81,7 @@ export function prepareFallbackDocument(input, options = {}) {
   const source = clone(input);
   const version = Number(source.version);
   if (!Number.isInteger(version) || version < 1) throw new Error(`不支持的版本 ${String(source.version)}`);
+  if (version <= MAP_VERSION && options.documentMarkdown) normalizeDocumentMarkdownFiles(source);
   if (version === 1) {
     return {
       document: migrateMapV1(source, { now: options.now }),
@@ -97,6 +140,9 @@ export function composeFallbackDocument(sourceDocument, canvasSnapshot, options 
       if ((collection === 'nodes' || collection === 'edges') && typeof item.markdownBody !== 'string') {
         delete normalized.markdownBody;
       }
+      if ((collection === 'nodes' || collection === 'edges') && !Object.hasOwn(item, 'markdownFiles')) {
+        delete normalized.markdownFiles;
+      }
       if (collection === 'anns') {
         normalized.source = 'human';
         normalized.priority = String(item?.priority ?? original?.priority ?? 'normal');
@@ -114,7 +160,7 @@ export function composeFallbackDocument(sourceDocument, canvasSnapshot, options 
 }
 
 export function installFallbackDocumentApi(target = globalThis) {
-  const api = { MAP_VERSION, prepareFallbackDocument, composeFallbackDocument };
+  const api = { MAP_VERSION, prepareFallbackDocument, composeFallbackDocument, documentMarkdownName };
   target.LiveDotFallback = api;
   return api;
 }

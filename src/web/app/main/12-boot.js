@@ -477,6 +477,7 @@ window.LiveDotUI = LiveDotUI;
 const CanvasAccount = (() => {
   const online = Boolean(window.LiveDotEnv?.isOnline?.()) && !practiceMode;
   const cloud = Boolean(window.LiveDotCloud?.isCloudEntry?.());
+  document.documentElement.classList.toggle('online-mode', (online || cloud) && !practiceMode);
   let signedIn = false;
   let noticeShown = false;
   let button = null;
