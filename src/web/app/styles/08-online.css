@@ -1,55 +1,34 @@
-:root.online-mode{
-  --bg:#fff;
-  --surface:#f5f8fc;
-  --surface-hover:#eaf1fa;
-  --fg:#25364d;
-  --ink:#152b49;
-  --muted:#62748b;
-  --border:#dce5f0;
-  --accent:#2463c4;
-  --accent-soft:#e8f0fd;
-  --focus:#2463c4;
-  --shadow:0 3px 12px rgba(25,55,95,.07),0 0 0 1px var(--border);
-  --r:12px;
-}
-.online-mode #viewport{background:#f3f6fb}
-.online-mode .chrome{background:#fff}
-.online-mode .chrome .icb{min-width:40px;min-height:40px;border-radius:8px}
+/* 沿用本地画布的颜色、圆角和阴影，只调整线上控件和阅读尺寸。 */
+.online-mode .chrome .icb{min-width:40px;min-height:40px}
 .online-mode .chrome .icb svg{width:20px;height:20px}
-.online-mode .chrome .icb.active{color:var(--accent);background:var(--accent-soft)}
-.online-mode #toolbar{gap:3px}
-.online-mode #toolbar kbd{color:var(--muted);opacity:.7}
 .online-mode #proj-btn,.online-mode #proj-btn+.pilldiv{display:none}
-.online-mode #project-pill .pname{font-size:14px;font-weight:650}
-.online-mode #canvas-home{border-radius:12px}
-.online-mode #canvas-account{border-radius:10px;padding-inline:16px;font-size:14px}
-.online-mode #canvas-account:hover{background:#1d53a5;filter:none}
-.online-mode #zoombar{border-radius:12px}
+.online-mode #project-pill .pname{font-size:14px}
+.online-mode #topbar > #project-pill .pillbtn{min-width:0}
 .online-mode #zoom-val{font-size:13px}
-.online-mode .node .dot{font-size:14px;box-shadow:0 2px 5px rgba(25,55,95,.05)}
-.online-mode .node.sel .dot{box-shadow:0 0 0 4px var(--accent-soft)}
-.online-mode #marquee{background:rgb(36 99 196 / .10)}
-.online-mode #panel{box-shadow:-8px 0 30px rgba(25,55,95,.04)}
-.online-mode #panel>header{padding-block:14px}
 .online-mode #panel>header .t{font-size:15px}
-.online-mode .field{padding-block:9px}
-.online-mode .field .k{font-size:12px;margin-bottom:5px}
+.online-mode .field .k{font-size:12px}
 .online-mode .field .v{font-size:14px;line-height:1.6}
-.online-mode .menu{padding:6px;border-radius:12px;box-shadow:0 12px 36px rgba(25,55,95,.12),0 0 0 1px var(--border)}
-.online-mode .menu button{min-height:38px;font-size:14px;border-radius:7px}
+.online-mode .menu button{min-height:38px;font-size:14px}
 .online-mode .menu button svg{width:17px;height:17px}
-.online-mode .mdv-side{background:#f7f9fc}
-.online-mode .mdv-sidehead{font-size:14px;padding-block:14px}
-.online-mode .mdv-name{min-height:36px;font-size:13px;border-radius:8px}
-.online-mode .mdv-name.on{background:var(--accent-soft);color:var(--accent)}
-.online-mode .mdv-name.on svg{color:var(--accent)}
-.online-mode .mdv-btn-save{min-height:36px;padding-inline:16px;background:var(--accent);border-color:var(--accent);color:#fff;border-radius:8px;font-size:13px}
-.online-mode .mdv-btn-save:hover{background:#1d53a5}
-.online-mode .mdv-edit::selection{background:rgb(36 99 196 / .22)}
-.online-mode :is(button,a,input,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-.online-mode .mdv-edit:focus-visible{outline-color:#a5c3ee;outline-offset:-2px}
+.online-mode .mdv-sidehead{font-size:14px}
+.online-mode .mdv-name,.online-mode .mdv-btn-save{min-height:36px;font-size:13px}
+
+.online-mode :is(#canvas-home,#canvas-account){
+  min-width:44px;border:0;border-radius:var(--r);background:var(--bg);
+  box-shadow:var(--shadow);font-family:inherit
+}
+.online-mode #canvas-account{
+  background:var(--accent-soft);color:var(--accent);font-size:14px;
+  transition:background .15s
+}
+.online-mode :is(#canvas-home,#canvas-account):hover{background:var(--surface-hover)}
+.online-mode #canvas-account:hover{filter:none}
+.online-mode :is(button,a,input,textarea):focus-visible{outline:3px solid var(--focus,var(--accent));outline-offset:2px}
+.online-mode .mdv-edit:focus-visible{outline-width:1px;outline-offset:-1px}
+
 @media (pointer:coarse), (max-width:680px){
-  .online-mode .menu button{min-height:44px}
-  .online-mode .mdv-name,.online-mode .mdv-btn-save{min-height:44px}
-  .online-mode #canvas-account{padding-inline:12px}
+  .online-mode .chrome .icb,.online-mode #zoom-val,
+  .online-mode .menu button,.online-mode .mdv-name,.online-mode .mdv-btn-save{
+    min-width:44px;min-height:44px
+  }
 }
