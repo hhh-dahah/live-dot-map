@@ -129,12 +129,18 @@ function nodeAt(wx, wy, excludeId){
 }
 
 function snapshot(){ return JSON.stringify({name:S.name,view:S.view,showAnns:S.showAnns,showRoutes:S.showRoutes,showNums:S.showNums,showFailed:S.showFailed,routes:S.routes,nodes:S.nodes,edges:S.edges,anns:S.anns,nextNum:S.nextNum,nextEdge:S.nextEdge,nextAnn:S.nextAnn,nextNodeName:S.nextNodeName,nextEdgeName:S.nextEdgeName,nextRouteName:S.nextRouteName}); }
-function pushHistory(){
+function pushHistory({ deferSave = false } = {}){
   if (IO.readOnly){ warnReadOnly(); queueReadOnlyRestore(); return; }
   undoStack.push(snapshot());
   if (undoStack.length > 200) undoStack.shift();
   redoStack = [];
-  scheduleSave();
+  if (!deferSave) scheduleSave();
+}
+function prepareMarkdownHistoryChange(){
+  if (!usesDocumentMarkdown() || !mdSession) return true;
+  if (mdSession.dirty()){ toast('请先保存 Markdown 或返回详情。'); return false; }
+  mdSession.discard();
+  return true;
 }
 function restore(json){
   const d = JSON.parse(json);
@@ -146,6 +152,7 @@ function restore(json){
 function undo(){
   if (IO.readOnly){ warnReadOnly(); queueReadOnlyRestore(); return false; }
   if (!undoStack.length) return false;
+  if (!prepareMarkdownHistoryChange()) return false;
   redoStack.push(snapshot());
   restore(undoStack.pop());
   scheduleSave();
@@ -154,6 +161,7 @@ function undo(){
 function redo(){
   if (IO.readOnly){ warnReadOnly(); queueReadOnlyRestore(); return false; }
   if (!redoStack.length) return false;
+  if (!prepareMarkdownHistoryChange()) return false;
   undoStack.push(snapshot());
   restore(redoStack.pop());
   scheduleSave();

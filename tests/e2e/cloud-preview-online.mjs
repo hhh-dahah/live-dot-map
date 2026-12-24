@@ -703,7 +703,7 @@ function suite(browser, config, width) {
       mark('signed-in-landing-and-canvas');
       await go(entry, '/');
       await visible(entry.locator('#landing-maps'));
-      check(await entry.locator('#hero-entry').getAttribute('href') === '/cloud/#/maps' &&
+      check(await entry.locator('#hero-entry').getAttribute('href') === '/app.html' &&
         !(await entry.locator('body').innerText()).includes('未登录'), 'landing-shows-guest-state');
       await go(entry, '/app.html');
       await visible(entry.locator('#canvas-account').filter({ hasText: '我的地图' }));

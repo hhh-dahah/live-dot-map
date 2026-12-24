@@ -67,6 +67,8 @@ test('裁出的文档仍能通过 v2 校验，只带被引用的路线', () => {
 
 test('导入重新编号：接着目标地图的计数往下编，连线、标注、资料包路径一起改', () => {
   const document = sourceDocument();
+  document.nodes[0].markdownBody = '# 节点正文';
+  document.edges[0].markdownBody = '# 方案正文';
   const extracted = extractScopeDocument(document, collectNodeScope(document, 'n1', { downstream: true }));
   const result = remapNodePack(extracted, {
     counters: { nextNum: 3, nextEdge: 2, nextAnn: 9 },
@@ -76,6 +78,8 @@ test('导入重新编号：接着目标地图的计数往下编，连线、标�
   });
   assert.deepEqual(result.nodes.map((node) => [node.id, node.num, node.name]), [['n3', '03', '根'], ['n4', '04', '子'], ['n5', '05', '孙']]);
   assert.equal(result.rootId, 'n3');
+  assert.equal(result.nodes[0].markdownBody, '# 节点正文');
+  assert.equal(result.edges.find(edge => edge.id === 'e2').markdownBody, '# 方案正文');
   assert.deepEqual(result.nodes.map((node) => [node.x, node.y]), [[1000, 500], [1100, 500], [1200, 500]]);
   assert.ok(result.nodes.every((node) => node.route === null && node.md === undefined), '目标地图没有的路线要清空，md 交给序列化层按新图重建');
   const edges = Object.fromEntries(result.edges.map((edge) => [edge.name, [edge.id, edge.from, edge.to]]));

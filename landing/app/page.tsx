@@ -16,30 +16,18 @@ export default function Home() {
           <div className="hero-stage">
             <div className="hero-center">
               <div className="hero-lockup">
-                <h1 className="hero-title">
-                  <a
-                    id="hero-entry"
-                    className="hero-entry"
-                    href="/app.html"
-                    aria-describedby="hero-entry-desc"
-                  >
-                    <span className="hero-title-text">你的项目<br className="m-br" />记忆空间</span>
-                    <svg className="hero-mobile-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <line x1="4" y1="12" x2="19" y2="12"/>
-                      <polyline points="13 6 19 12 13 18"/>
-                    </svg>
-                    <span className="hero-hint" aria-hidden="true">
-                      <span>进入项目空间</span>
-                      <svg className="hero-hint-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                        <line x1="5" y1="12" x2="19" y2="12"/>
-                        <polyline points="13 6 19 12 13 18"/>
-                      </svg>
-                    </span>
-                  </a>
-                </h1>
+                <h1 className="hero-title">你的项目<br className="m-br" />记忆空间</h1>
                 <span className="hero-brand">活点地图</span>
               </div>
-              <span id="hero-entry-desc" className="sr-only">打开线上版项目空间（/app.html）</span>
+              <div className="hero-actions">
+                <a id="hero-entry" className="hero-action hero-action-primary" href="/app.html">进入在线体验</a>
+                <a className="hero-action hero-action-download" href="https://github.com/hhh-dahah/live-dot-map/releases/latest/download/LiveDotMapSetup.exe">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4" />
+                  </svg>
+                  下载 Windows 版
+                </a>
+              </div>
             </div>
           </div>
 

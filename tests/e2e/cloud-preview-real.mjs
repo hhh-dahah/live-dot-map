@@ -15,19 +15,20 @@ const shots = process.env.I1_SCREENSHOTS;
 const template = JSON.parse(await readFile(new URL('../../agent-kit/map.template.json', import.meta.url)));
 expect.configure({ timeout: 7000 });
 
-test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t => {
+test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t => {
   assert.ok(!shots || isAbsolute(shots), 'I1_SCREENSHOTS must be absolute');
   assert.ok(!process.env.I1_WIDTH || ['390', '1440'].includes(process.env.I1_WIDTH), 'I1_WIDTH must be 390 or 1440');
   if (shots) await mkdir(shots, { recursive: true });
   const stack = await launchStack();
   try {
     const browser = await chromium.launch({ channel: 'chrome', timeout: 10_000,
-      args: ['--host-resolver-rules=MAP preview.ldm.test 127.0.0.1, MAP * ~NOTFOUND', '--no-proxy-server'] });
+      args: ['--host-resolver-rules=MAP preview.ldm.test 127.0.0.1, MAP * ~NOTFOUND', '--no-proxy-server',
+        `--unsafely-treat-insecure-origin-as-secure=${base}`] });
     try {
       for (const mobile of [false, true]) {
         const width = mobile ? 390 : 1440;
         if (process.env.I1_WIDTH && Number(process.env.I1_WIDTH) !== width) continue;
-        await t.test(`${width}px`, { timeout: 95_000 }, async () => {
+        await t.test(`${width}px`, { timeout: 160_000 }, async () => {
           const contexts = [];
           const run = randomBytes(6).toString('hex');
           const user = `i1${run}a`, other = `i1${run}b`;
@@ -89,6 +90,25 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
             await hit(p.locator('[data-tool=node]'));
             await point(p, x, y);
           };
+          const markdownLink = p => p.locator('#panel [data-act=open-md]');
+          const editor = p => p.locator('.mdv-edit');
+          async function showDetails(p){
+            if (mobile && !await markdownLink(p).isVisible()) await hit(p.locator('#panel-sheet-toggle'));
+            await expect(markdownLink(p)).toHaveText('index.md');
+          }
+          async function openNodeMarkdown(p, id){
+            await hit(p.locator('.node[data-id="' + id + '"]'));
+            await showDetails(p);
+            await hit(markdownLink(p));
+            await expect(editor(p)).toBeVisible();
+          }
+          const backToDetails = p => hit(p.locator('.mdv-back-btn'));
+          async function writeMarkdown(p, text, status){
+            await hit(editor(p));
+            await editor(p).fill(text);
+            await hit(p.locator('.mdv-btn-save'));
+            await expect(p.locator('.mdv-status')).toContainText(status);
+          }
           const addNote = async (p, value, x = 115, y = 420) => {
             await hit(p.locator('[data-tool=ann]'));
             await point(p, x, y);
@@ -212,9 +232,108 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
             await expect(page.locator('.node[data-id]')).toHaveCount(initialNodes + 1);
             await addNote(page, '跨浏览器核对标注');
             await saved(page);
+            stage = 'u6-markdown-node';
+            const nodeId = await page.locator('.node[data-id]').last().getAttribute('data-id');
+            const openFresh = await page.evaluate(() => LiveDotCloud.version);
+            await hit(page.locator('.node[data-id="' + nodeId + '"]'));
+            await showDetails(page);
+            await markdownLink(page).scrollIntoViewIfNeeded();
+            await shot(page, 'u6-node-panel');
+            if (mobile) await hit(markdownLink(page));
+            else {
+              await page.locator('.node[data-id="' + nodeId + '"]').click({ button:'right' });
+              await hit(page.locator('#menu [data-mi=md]'));
+            }
+            await expect(editor(page)).toHaveValue(/^# 新节点\d+\n\n$/);
+            await expect(page.locator('.mdv-bundle-toggle, .mdv-side, .mdv-openwrap')).toHaveCount(0);
+            await hit(page.locator('.mdv-btn-save'));
+            await backToDetails(page);
+            assert.equal(await page.evaluate(() => LiveDotCloud.version), openFresh);
+
+            await hit(markdownLink(page));
+            const text = '# 演示节点正文\n\n**记录**：跨设备继续编辑。\n\n- <mark>优先确认</mark>\n- 前往下一步';
+            await editor(page).fill(text);
+            await shot(page, 'u6-editor');
+            const oversized = '测'.repeat(700_000);
+            await writeMarkdown(page, oversized, '超过 2 MiB');
+            assert.equal(await editor(page).evaluate(el => el.value.length), oversized.length);
+            assert.equal(await page.evaluate(id => S.nodes.find(n => n.id === id).markdownBody, nodeId), undefined);
+            await editor(page).fill(text);
+            const mdPut = response(page, 'PUT', mapApi, 200);
+            await hit(page.locator('.mdv-btn-save'));
+            await expect(page.locator('.mdv-status')).toContainText('已写入地图');
+            assert.equal((await mdPut).request().postDataJSON().document.nodes.find(n => n.id === nodeId).markdownBody, text);
+            await saved(page);
+
+            await editor(page).fill(text + '\n未保存内容');
+            for (const selector of ['.mdv-close','#canvas-home','#canvas-account']){
+              await hit(page.locator(selector));
+              await hit(button(page, '继续编辑'));
+              await expect(editor(page)).toHaveValue(text + '\n未保存内容');
+            }
+            const unload = page.waitForEvent('dialog', { timeout:5000 });
+            const reload = page.reload().catch(() => null);
+            const warning = await unload;
+            assert.equal(warning.type(), 'beforeunload');
+            await warning.dismiss();
+            await reload;
+            await expect(editor(page)).toHaveValue(text + '\n未保存内容');
+            await editor(page).fill(text);
+            await hit(button(page, '预览'));
+            await expect(page.locator('.mdv-preview h1')).toHaveText('演示节点正文');
+            await expect(page.locator('.mdv-preview mark')).toHaveText('优先确认');
+            await shot(page, 'u6-preview');
+            await hit(button(page, '编辑'));
+            await editor(page).fill(`${text}\n<script>window.previewUnsafe=1</script>\n<img src=x onerror=window.previewUnsafe=1>\n[危险链接](javascript:window.previewUnsafe=1)\n![x" onerror="window.previewUnsafe=1](${base}/invalid.png)`);
+            await hit(button(page, '预览'));
+            await expect(page.locator('.mdv-preview')).toContainText('危险链接');
+            await expect(page.locator('.mdv-preview :is(script,[onerror],[href^="javascript:"])')).toHaveCount(0);
+            assert.equal(await page.evaluate(() => window.previewUnsafe), undefined);
+            await hit(button(page, '编辑'));
+            await editor(page).fill(text);
+            await backToDetails(page);
+            await showDetails(page);
+            const undoPut = response(page, 'PUT', mapApi, 200);
+            await page.keyboard.press('Control+z');
+            assert.equal((await undoPut).request().postDataJSON().document.nodes.find(n => n.id === nodeId).markdownBody, undefined);
+            await saved(page);
+            const redoPut = response(page, 'PUT', mapApi, 200);
+            await page.keyboard.press('Control+y');
+            assert.equal((await redoPut).request().postDataJSON().document.nodes.find(n => n.id === nodeId).markdownBody, text);
+            await saved(page);
+            await hit(page.locator('#map-btn'));
+            const exportFile = page.waitForEvent('download');
+            await hit(page.getByText('导出地图 (.json)', { exact:true }));
+            const exportedMarkdown = JSON.parse(await readFile(await (await exportFile).path(), 'utf8'));
+            assert.equal(exportedMarkdown.nodes.find(n => n.id === nodeId).markdownBody, text);
+
+            stage = 'u6-markdown-edge';
+            if (mobile && await markdownLink(page).isVisible()) await hit(page.locator('#panel-sheet-toggle'));
+            const nodeBox = await page.locator('.node[data-id="' + nodeId + '"]').boundingBox();
+            await hit(page.locator('[data-tool=edge]'));
+            await drag(nodeBox.x + nodeBox.width / 2, nodeBox.y + nodeBox.height / 2, 252, 237);
+            await saved(page);
+            await hit(page.locator('[data-tool=select]'));
+            await showDetails(page);
+            await hit(markdownLink(page));
+            const edgeText = '# 方案验证\n\n保留测试记录。';
+            await writeMarkdown(page, edgeText, '已写入地图');
+            await saved(page);
+            const edgeId = await page.evaluate(() => S.sel.id);
+            if (!mobile){
+              await editor(page).fill(edgeText + '\n未保存方案正文');
+              await hit(page.locator('.node[data-id="' + nodeId + '"]'));
+              await hit(button(page, '继续编辑'));
+              await expect(editor(page)).toHaveValue(edgeText + '\n未保存方案正文');
+              await editor(page).fill(edgeText);
+            }
+            await backToDetails(page);
             await page.reload();
             await saved(page);
             await visible(note(page, '跨浏览器核对标注'));
+            await openNodeMarkdown(page, nodeId);
+            await expect(editor(page)).toHaveValue(text);
+            await backToDetails(page);
             const clean = await (await context()).newPage();
             await go(clean, login);
             await signIn(clean);
@@ -223,8 +342,52 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
             await saved(clean);
             await visible(note(clean, '跨浏览器核对标注'));
             await expect(clean.locator('.node[data-id]')).toHaveCount(initialNodes + 1);
+            await openNodeMarkdown(clean, nodeId);
+            await expect(editor(clean)).toHaveValue(text);
+            await hit(button(clean, '预览'));
+            await expect(clean.locator('.mdv-preview h1')).toHaveText('演示节点正文');
+            await backToDetails(clean);
+            if (mobile && await markdownLink(clean).isVisible()) await hit(clean.locator('#panel-sheet-toggle'));
+            await hit(clean.locator(`g.hit[data-edge="${edgeId}"]`));
+            await showDetails(clean);
+            await hit(markdownLink(clean));
+            await expect(editor(clean)).toHaveValue(edgeText);
+            await hit(button(clean, '预览'));
+            await expect(clean.locator('.mdv-preview h1')).toHaveText('方案验证');
+            await backToDetails(clean);
             await finish(clean, stage);
             await clean.context().close();
+
+            stage = 'u6-markdown-draft';
+            const guest = await (await context()).newPage();
+            await go(guest, app);
+            await hit(button(guest, '直接开始'));
+            await addNode(guest, 105, 295);
+            await showDetails(guest);
+            await hit(markdownLink(guest));
+            const draftText = '# 匿名正文\n\n刷新和登录后都可查看。';
+            await writeMarkdown(guest, draftText, '已保存到此浏览器');
+            const guestNodeId = await guest.evaluate(() => S.nodes[0].id);
+            await guest.reload();
+            await openNodeMarkdown(guest, guestNodeId);
+            await expect(editor(guest)).toHaveValue(draftText);
+            await backToDetails(guest);
+            await hit(guest.locator('#canvas-account'));
+            await hit(guest.locator('#status-popover .primary'));
+            await guest.waitForURL(/\/cloud\/#\/login\?canvas=/);
+            await signIn(guest);
+            await guest.waitForURL(/\/app\.html\?cloud=/);
+            await saved(guest);
+            await openNodeMarkdown(guest, guestNodeId);
+            await expect(editor(guest)).toHaveValue(draftText);
+            await backToDetails(guest);
+            await go(guest, maps);
+            const guestMap = guest.locator('.map-card').filter({ hasNot: guest.locator(`a[href="${new URL(mapUrl).pathname + new URL(mapUrl).search}"]`) });
+            await hit(guestMap.getByRole('button', {name:'删除', exact:true}));
+            await hit(button(guest, '确认删除'));
+            await expect(guest.locator('.map-card')).toHaveCount(1);
+            await guest.context().close();
+            console.log(`${width} PASS ${stage}`);
 
             stage = '04-map-list';
             const list = await ctx.newPage();
@@ -249,10 +412,15 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
             await saved(second);
             await addNote(page, '第一页面改动', 130, 490);
             await saved(page);
+            await openNodeMarkdown(second, nodeId);
             const conflictReply = response(second, 'PUT', mapApi, 409);
-            await addNote(second, '第二页面改动', 145, 520);
+            const conflictText = '# 冲突正文\n\n保留在地图副本。';
+            await writeMarkdown(second, conflictText, '已写入地图');
             await conflictReply;
+            await backToDetails(second);
             await visible(second.locator('#cloud-bar[data-state=conflict]'));
+            if (mobile && await markdownLink(second).isVisible()) await hit(second.locator('#panel-sheet-toggle'));
+            await addNote(second, '第二页面改动', 145, 520);
             await noticeIsReachable(second);
             await shot(second, stage);
             const copyReply = response(second, 'POST', /^\/api\/maps$/, 201);
@@ -261,6 +429,7 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
             await expect(second).not.toHaveURL(mapUrl);
             await saved(second);
             await visible(note(second, '第二页面改动'));
+            assert.equal(await second.evaluate(id => S.nodes.find(n => n.id === id).markdownBody, nodeId), conflictText);
             await page.reload();
             await saved(page);
             await visible(note(page, '第一页面改动'));
@@ -270,9 +439,14 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
 
             stage = '06-recovery';
             await stack.stopBackend();
+            await openNodeMarkdown(page, nodeId);
             const unavailable = response(page, 'PUT', mapApi, 502);
-            await addNote(page, '停机期间改动', 155, 555);
+            const offlineText = '# 离线期间的正文';
+            await writeMarkdown(page, offlineText, '已写入地图');
             await unavailable;
+            await backToDetails(page);
+            if (mobile && await markdownLink(page).isVisible()) await hit(page.locator('#panel-sheet-toggle'));
+            await addNote(page, '停机期间改动', 155, 555);
             await visible(page.locator('#cloud-bar[data-state=error],#cloud-bar[data-state=offline]'));
             await noticeIsReachable(page);
             await shot(page, '06-backend-down');
@@ -281,6 +455,7 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
             await page.reload();
             await saved(page);
             await visible(note(page, '停机期间改动'));
+            assert.equal(await page.evaluate(id => S.nodes.find(n => n.id === id).markdownBody, nodeId), offlineText);
             stack.expire(user);
             const unauthorized = response(page, 'PUT', mapApi, 401);
             await addNote(page, '会话过期后改动', 160, 615);
@@ -329,13 +504,14 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
             await visible(note(local, '未登录本机标注'));
             await localMenu();
             const downloaded = local.waitForEvent('download');
-            await hit(local.getByText('仅导出拓扑 (.json)', { exact: true }));
+            await hit(local.getByText('导出地图 (.json)', { exact: true }));
             const exported = JSON.parse(await readFile(await (await downloaded).path(), 'utf8'));
             assert.ok(exported.anns.some(n => n.text === '未登录本机标注'));
             await localMenu();
-            await chooserUpload(local, local.getByText('导入地图 (.zip / .json)…', { exact: true }),
-              'i1-local.json', Buffer.from(JSON.stringify({ ...template, name: 'I1 导入本机地图' })));
+            await chooserUpload(local, local.getByText('导入地图 (.json)…', { exact: true }),
+              'i1-local.json', Buffer.from(JSON.stringify({ ...exportedMarkdown, name: 'I1 导入本机地图' })));
             await visible(local.locator('#proj-name').filter({ hasText: 'I1 导入本机地图' }));
+            assert.equal(await local.evaluate(id => S.nodes.find(n => n.id === id).markdownBody, nodeId), text);
             await finish(local, stage);
 
             stage = '09-large-map';
@@ -448,6 +624,11 @@ test('real cloud preview on desktop and touch', { timeout: 220_000 }, async t =>
             await expect(logoutList.locator('.count-pill')).toHaveText('1 / 50');
             assert.deepEqual(autoUploads, []);
             await addNote(stale, '换账号后旧页面不保存', 210, 660);
+            await openNodeMarkdown(stale, nodeId);
+            await writeMarkdown(stale, '# 换账号后的旧页正文', '当前地图无法编辑');
+            await expect(editor(stale)).toHaveValue('# 换账号后的旧页正文');
+            await hit(stale.locator('.mdv-close'));
+            await hit(button(stale, '放弃并关闭'));
             await hit(button(logoutList, '退出'));
             await visible(logoutList.locator('#login-title'));
             assert.deepEqual(requests, []);

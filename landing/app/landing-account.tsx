@@ -15,9 +15,6 @@ export default function LandingAccount() {
     }).then(response => response.ok ? response.json() : null)
       .then(user => {
         if (!user?.id || request.signal.aborted) return;
-        document.getElementById("hero-entry")?.setAttribute("href", "/cloud/#/maps");
-        const description = document.getElementById("hero-entry-desc");
-        if (description) description.textContent = "我的地图";
         setSignedIn(true);
       })
       .catch(() => {})

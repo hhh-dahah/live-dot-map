@@ -8,6 +8,26 @@ import {
 
 const NOW = '2026-08-11T12:00:00.000Z';
 
+test('节点和方案正文经过旧 JSON 迁移、合成和撤销仍按画布快照保留', () => {
+  const base = {
+    version: 1, name: '在线正文',
+    routes: [], anns: [],
+    nodes: [{ id: 'n1', name: '节点', markdownBody: '# 节点\n' }],
+    edges: [{ id: 'e1', name: '方案', from: 'n1', to: null, status: 'pending', markdownBody: '' }],
+  };
+  const { document } = prepareFallbackDocument(base, { now: NOW });
+  const snapshot = structuredClone(document);
+  assert.equal(snapshot.nodes[0].markdownBody, '# 节点\n');
+  assert.equal(snapshot.edges[0].markdownBody, '');
+  delete snapshot.nodes[0].markdownBody;
+  snapshot.edges[0].markdownBody = '# 更新方案';
+  const undone = composeFallbackDocument(document, snapshot, { now: NOW, commit: true });
+  assert.equal(Object.hasOwn(undone.nodes[0], 'markdownBody'), false);
+  assert.equal(undone.edges[0].markdownBody, '# 更新方案');
+  const redone = composeFallbackDocument(document, document, { now: NOW, commit: true });
+  assert.equal(JSON.parse(JSON.stringify(redone)).nodes[0].markdownBody, '# 节点\n');
+});
+
 test('降级导入把 v1 安全迁移为可导出的 v2，并保留未知字段', () => {
   const prepared = prepareFallbackDocument({
     version: 1,

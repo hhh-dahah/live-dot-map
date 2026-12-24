@@ -479,7 +479,24 @@ const LiveDotCloud = (() => {
     toast(state.detail || (STATUS_META[state.status]?.[1] || '云端状态'));
   }
 
+  const cloudBarObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(([entry]) => {
+    document.documentElement.style.setProperty('--cloud-bar-height', `${entry.target.offsetHeight}px`);
+  }) : null;
+
+  function ensureCloudBar(){
+    if (state.barEl) return state.barEl;
+    const bar = document.createElement('div');
+    bar.id = 'cloud-bar';
+    bar.setAttribute('role', 'status');
+    document.body.appendChild(bar);
+    cloudBarObserver?.observe(bar);
+    state.barEl = bar;
+    return bar;
+  }
+
   function removeCloudBar(){
+    cloudBarObserver?.disconnect();
+    document.documentElement.style.removeProperty('--cloud-bar-height');
     state.barEl?.remove();
     state.barEl = null;
   }
@@ -498,14 +515,7 @@ const LiveDotCloud = (() => {
     const hasRenameIssue = state.pendingRenameTitle !== null && Boolean(state.renameError || state.renameHint);
     if (st === 'saved' || st === 'saving' || st === 'loading' || st === 'notfound'){
       if (st === 'saved' && hasRenameIssue){
-        let bar = state.barEl;
-        if (!bar){
-          bar = document.createElement('div');
-          bar.id = 'cloud-bar';
-          bar.setAttribute('role', 'status');
-          document.body.appendChild(bar);
-          state.barEl = bar;
-        }
+        const bar = ensureCloudBar();
         bar.textContent = '';
         bar.dataset.state = 'error';
         bar.dataset.rename = '1';
@@ -537,14 +547,7 @@ const LiveDotCloud = (() => {
       removeCloudBar();
       return;
     }
-    let bar = state.barEl;
-    if (!bar){
-      bar = document.createElement('div');
-      bar.id = 'cloud-bar';
-      bar.setAttribute('role', 'status');
-      document.body.appendChild(bar);
-      state.barEl = bar;
-    }
+    const bar = ensureCloudBar();
     bar.textContent = '';
     bar.dataset.state = st;
     delete bar.dataset.rename;
@@ -1056,7 +1059,8 @@ const LiveDotCloud = (() => {
         state.halted = 'fatal';
         state.inFlight = false;
         clearRetryTimer();
-        const defaultMsg = res.status === 404
+        const defaultMsg = res.status === 413 ? '地图超过 2 MiB 限制'
+          : res.status === 404
           ? '云端地图不存在或无权访问'
           : `保存被拒绝（${res.status}）`;
         const suffix = draftOk ? '，改动已暂存在本机。' : '。';
@@ -1123,6 +1127,7 @@ const LiveDotCloud = (() => {
         toast(extractErrorMessage(res.body, '读取云端最新版失败，请稍后重试。'));
         return;
       }
+      if (usesDocumentMarkdown() && !await leaveDocumentMarkdown()) return;
       state.version = Number(res.body.version) || 1;
       state.cloudUpdatedAt = String(res.body.updatedAt || '');
       state.halted = '';
@@ -1150,6 +1155,10 @@ const LiveDotCloud = (() => {
 
   async function saveAsNewCloudMap(){
     if (checkExplicitLogout()) return;
+    if (usesDocumentMarkdown() && mdSession?.dirty()){
+      toast('请先保存 Markdown 或返回详情。');
+      return;
+    }
     let doc;
     try{
       doc = snapshotDocOnly(safeSerializeCurrent());
@@ -1674,6 +1683,7 @@ const LiveDotCloud = (() => {
     get draftFailed(){ return state.draftFailed; },
     mapsUrl: CLOUD_URL_MAPS,
     isCloudEntry: () => state.entry,
+    canEditMarkdown: () => state.active && !checkExplicitLogout() && !state.skipLeaveGuard,
     safeNextPath,
     loginUrl,
     draftKeyFor,

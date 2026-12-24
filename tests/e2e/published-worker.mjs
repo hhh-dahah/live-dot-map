@@ -25,7 +25,7 @@ test('installed v8 upgrades to the published worker without retaining private re
       return res.end(req.headers.cookie === 'fixture_session=signed-in' ? 'signed-in response' : 'current response');
     }
     res.setHeader('Content-Type', 'text/html');
-    res.end('<title>Published worker fixture</title>');
+    res.end('<title>Published worker fixture</title><link rel="icon" href="data:,">');
   });
   server.listen(0, '127.0.0.1');
   t.after(() => server.close());
@@ -50,33 +50,32 @@ test('installed v8 upgrades to the published worker without retaining private re
   upgraded = true;
   await page.evaluate(async () => {
     const registration = await navigator.serviceWorker.getRegistration();
-    window.oldController = navigator.serviceWorker.controller;
+    window.workerChanged = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { window.workerChanged = true; }, { once:true });
     await registration.update();
   });
-  await page.waitForFunction(async () => navigator.serviceWorker.controller !== window.oldController
-    || (await navigator.serviceWorker.getRegistration()).waiting !== null);
-  await page.evaluate(async () => {
-    (await navigator.serviceWorker.getRegistration()).waiting?.postMessage({ type: 'SKIP_WAITING' });
-  });
-  await page.waitForFunction(() => {
-    const controller = navigator.serviceWorker.controller;
-    return controller && controller !== window.oldController && controller.state === 'activated';
-  });
-  assert.deepEqual(await page.evaluate(() => caches.keys()), ['live-dot-map-v10']);
+  await expect.poll(() => page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    registration?.waiting?.postMessage({ type: 'SKIP_WAITING' });
+    const keys = await caches.keys();
+    return window.workerChanged && navigator.serviceWorker.controller?.state === 'activated' && keys.includes('live-dot-map-v11')
+      && !keys.includes('live-dot-map-v8');
+  }), { timeout:10_000 }).toBe(true);
+  assert.deepEqual(await page.evaluate(() => caches.keys()), ['live-dot-map-v11']);
   for (const path of protectedPaths) assert.equal(await fetchBody(path), 'current response');
   assert.deepEqual(await page.evaluate(async paths => {
-    const cache = await caches.open('live-dot-map-v10');
+    const cache = await caches.open('live-dot-map-v11');
     const matches = await Promise.all(paths.map(path => cache.match(path)));
     return matches.map(Boolean);
   }, protectedPaths), [false, false, false, false]);
   await page.evaluate(async paths => {
-    const cache = await caches.open('live-dot-map-v10');
+    const cache = await caches.open('live-dot-map-v11');
     await Promise.all(paths.map(path => cache.put(path, new Response('stale response'))));
   }, protectedPaths);
   for (const path of protectedPaths) assert.equal(await fetchBody(path), 'current response');
-  await page.setContent('<h1>Published worker v9</h1><p>v8 cache removed. API and cloud requests bypass Cache Storage.</p>');
+  await page.setContent('<h1>Published worker v11</h1><p>v8 cache removed. API and cloud requests bypass Cache Storage.</p>');
   if (screenshots) {
     await mkdir(screenshots, { recursive: true });
-    await page.screenshot({ path: join(screenshots, 'worker-v8-to-v9.png'), timeout: 5000 });
+    await page.screenshot({ path: join(screenshots, 'worker-v8-to-v11.png'), timeout: 5000 });
   }
 });

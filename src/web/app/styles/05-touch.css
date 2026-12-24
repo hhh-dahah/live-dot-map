@@ -5,7 +5,7 @@
 #sync-status{position:relative;display:flex;align-items:center;gap:6px;flex:none}
 #sync-status:empty{display:none}
 #cloud-bar{left:calc((100% - var(--dockspace,0px)) / 2);max-width:min(720px,calc(100vw - var(--dockspace,0px) - 24px))}
-body:has(#cloud-bar) #tool-hint{visibility:hidden}
+body:has(#cloud-bar, #panel.editing .mdv-document) #tool-hint{visibility:hidden}
 .menu.on{overflow:auto;overscroll-behavior:contain}
 .menu.on>*{flex-shrink:0}
 
@@ -18,6 +18,15 @@ body:has(#cloud-bar) #tool-hint{visibility:hidden}
     max-height:min(42dvh,calc(100dvh - var(--kb,0px) - var(--topbar-bottom,118px) - 12px));
   }
   #panel.on.editing{max-height:calc(100dvh - var(--kb,0px) - var(--topbar-bottom,118px) - 12px)}
+  #panel.on.editing:has(.mdv-document){
+    height:calc(100dvh - var(--kb,0px) - var(--topbar-bottom,118px) - 12px - var(--cloud-bar-height,0px));
+  }
+  body:has(#panel.editing .mdv-document) #zoombar{visibility:hidden}
+  .mdv-document :is(.mdv-head,.mdv-foot){flex-shrink:0}
+  .mdv-document .mdv-edit{font-size:16px}
+  .mdv-document .mdv-foot{padding:6px 10px}
+  .mdv-document .mdv-foot-hint{display:none}
+  .mdv-document .mdv-status{white-space:normal;overflow-wrap:anywhere}
   #panel:not(.editing)>header{padding:0 8px;min-height:44px;gap:8px;flex:none}
   #panel:not(.editing)>footer,#panel #dock-grip,#panel #dock-rail{display:none}
   #panel:not(.sheet-expanded):not(.editing)>.body{display:none}

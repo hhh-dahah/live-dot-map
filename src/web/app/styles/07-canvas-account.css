@@ -8,6 +8,7 @@
 #canvas-home:hover{background:var(--surface-hover)}
 #canvas-home:focus-visible{outline:3px solid var(--focus,var(--accent));outline-offset:2px}
 #topbar:has(>#canvas-home)>#project-pill{max-width:max(calc(50% - 224px), 38px)}
+body:has(#panel.editing .mdv-document) #topbar>#project-pill{max-width:100%}
 
 #canvas-account {
   display:inline-flex;align-items:center;justify-content:center;min-height:44px;

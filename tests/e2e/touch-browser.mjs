@@ -14,13 +14,14 @@ const base = 'http://127.0.0.1:53977';
 const shotDir = process.env.U3_SCREENSHOTS;
 if (shotDir) await mkdir(shotDir, { recursive:true });
 
-const browser = await chromium.launch({ channel:'chrome' });
+const browser = await chromium.launch({ channel:'chrome', timeout:10000 });
 const point = (x,y,id=0) => ({ x,y,id });
 const sizes = [[390,844],[320,568],[844,390],[360,640]];
 try {
   for (const [width,height] of sizes){
     const context = await browser.newContext({ viewport:{ width,height }, hasTouch:true, isMobile:true, serviceWorkers:'block' });
     try {
+      await context.addInitScript(() => { window.__LIVEDOT_FORCE_ONLINE__ = true; });
       const page = await context.newPage();
       page.setDefaultTimeout(4000);
       const errors = [];
@@ -162,14 +163,25 @@ try {
           assert.ok(svg && svg.width === 16 && svg.height === 16, size+' '+button+' glyph');
         }
         assert.ok(await visibleHit('#sync-label'));
-        assert.doesNotMatch(await page.locator('#panel-body').innerText(), /Markdown|\.live-dot-map/);
+        assert.equal(await page.locator('#panel-body [data-act=open-md]').innerText(), 'index.md');
+        assert.doesNotMatch(await page.locator('#panel-body').innerText(), /\.live-dot-map/);
         await shot('canvas');
         await tap(await hit('#panel-sheet-toggle'));
 
         await hold(await hit(n1));
         assert.ok(await visibleHit('#menu [data-mi=rename]'));
-        assert.doesNotMatch(await page.locator('#menu').innerText(),/\u6253\u5F00 Markdown/);
+        assert.equal(await page.locator('#menu [data-mi=md]').innerText(), '打开 Markdown');
         await shot('menu');
+        await page.locator('#menu [data-mi=md]').tap();
+        const editor = page.locator('.mdv-edit');
+        await editor.fill('标记验证');
+        await editor.evaluate(el => el.setSelectionRange(0, el.value.length));
+        await page.locator('.mdv-btn-palette').tap();
+        await page.locator('[data-palette=important]').tap();
+        assert.equal(await editor.inputValue(), '<mark>标记验证</mark>');
+        await tap(await hit('.mdv-back-btn'));
+        await page.getByRole('button', { name:'放弃并返回', exact:true }).tap();
+        await hold(await hit(n1));
         await tap(await hit('#menu [data-mi=rename]'));
         const input = page.locator('input.inline-edit');
         await input.waitFor();

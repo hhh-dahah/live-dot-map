@@ -290,6 +290,7 @@ addEventListener('keydown', ev => {
   if (k === 'm') setTool('ann');
   if (k === 'escape'){ setTool('select'); S.selAnn = null; clearMulti(); select(null); closeMenu(); closePopover(); render(); }
   if (k === 'delete' || k === 'backspace'){
+    if (usesDocumentMarkdown() && mdSession?.dirty()){ toast('请先保存 Markdown 或返回详情。'); return; }
     // 框选一键删除 > 便签 > 单选对象
     if (S.multi.length){ delFloat.click(); return; }
     if (S.selAnn){ pushHistory(); S.anns = S.anns.filter(x => x.id !== S.selAnn); S.selAnn = null; render(); renderPanel(); return; }

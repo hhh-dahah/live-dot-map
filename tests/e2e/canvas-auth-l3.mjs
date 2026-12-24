@@ -162,7 +162,7 @@ test('L3 account entry against the isolated local proxy', { timeout: 160_000 }, 
           await expect(page.locator('.count-pill')).toHaveText('1 / 50');
           await go(page, base);
           await expect(page.locator('#landing-maps')).toBeVisible();
-          await expect(page.locator('#hero-entry')).toHaveAttribute('href', '/cloud/#/maps');
+          await expect(page.locator('#hero-entry')).toHaveAttribute('href', '/app.html');
           await shot(page, '03-home-signed-in');
           await go(page, app);
           await expect(page.locator('#canvas-account')).toHaveText('我的地图');
