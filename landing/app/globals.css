@@ -133,10 +133,10 @@ svg {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 50px;
-  padding: 0 22px;
+  min-height: 52px;
+  padding: 0 24px;
   border: 1px solid transparent;
-  border-radius: 14px;
+  border-radius: 10px;
   font-size: 16px;
   font-weight: 650;
   text-decoration: none;
@@ -150,25 +150,25 @@ svg {
 }
 
 .hero-action-primary {
-  color: #fff;
-  background: #1252a1;
-  border-color: #a7d7ff;
-  box-shadow: inset 0 1px 0 #76afe8, 0 6px 20px #092f6840;
+  color: #174c93;
+  background: #fff;
+  border-color: #fff;
+  box-shadow: 0 4px 16px #092f6824;
 }
 
 .hero-action-primary:hover {
-  background: #194682;
+  background: #edf4ff;
 }
 
 .hero-action-download {
-  color: #123d70;
-  background: #edf7ffeb;
-  border-color: #fff;
-  box-shadow: inset 0 1px 0 #fff, 0 6px 20px #092f6826;
+  color: #fff;
+  background: #123e78;
+  border-color: #719cce;
+  box-shadow: none;
 }
 
 .hero-action-download:hover {
-  background: #fff;
+  background: #0e3263;
 }
 
 .hero-action:focus-visible {

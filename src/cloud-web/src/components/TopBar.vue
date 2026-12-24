@@ -18,7 +18,7 @@ const online = isOnlineEnv();
     <div class="topbar-inner">
       <span class="brand">
         <svg width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-          <path d="M11.4 20.6 L20.6 11.4" stroke="#6965db" stroke-width="4.6" stroke-linecap="round" />
+          <path d="M11.4 20.6 L20.6 11.4" stroke="var(--accent)" stroke-width="4.6" stroke-linecap="round" />
           <circle cx="9" cy="23" r="5.6" stroke="currentColor" stroke-width="3" />
           <circle cx="23" cy="9" r="5.6" stroke="currentColor" stroke-width="3" />
         </svg>
