@@ -491,12 +491,20 @@ const CanvasAccount = (() => {
       <path d="m3 10 9-7 9 7M5 9v11h5v-6h4v6h5V9"/>
     </svg><span>首页</span>`;
     $('#project-pill').before(home);
+    const guardMarkdownLink = (event, link) => {
+      if (!mdSession?.dirty() || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return false;
+      event.preventDefault();
+      void leaveDocumentMarkdown().then(ok => { if (ok) link.click(); });
+      return true;
+    };
+    home.addEventListener('click', event => guardMarkdownLink(event, home));
     button = document.createElement('a');
     button.id = 'canvas-account';
     button.className = 'sp-btn primary';
     button.textContent = '登录 / 注册';
     button.href = cloud ? window.LiveDotCloud.loginUrl() : '/cloud/#/login';
     button.addEventListener('click', event => {
+      if (guardMarkdownLink(event, button)) return;
       if (signedIn || cloud) return;
       event.preventDefault();
       LiveDotUI.showOnlineUnauth(button);

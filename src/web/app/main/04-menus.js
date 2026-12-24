@@ -114,14 +114,18 @@ function nodeMenu(n, x, y){
     ...(curStatus === 'problem' ? [{id:'issue', icon:I.route, label:'从问题建立路线', fn(){ promoteToIssueRoute(n); }}] : []),
     {id:'archive-node', icon:'📦', label:'归档节点…', fn(){ void archiveNode(n); }},
     {id:'ann', icon:I.ann, label:'添加标注', fn(){ addAnnotation('node', n.id); }},
-    ...(window.LiveDotCloud?.active ? [] : [{id:'md', icon:I.md, label:'打开 Markdown', fn(){ openMd(n); }}]),
-    {id:'ref', icon:I.ext, label:'复制引用给 Agent', fn(){ copyObjectRef('node', n); }},
+    {id:'md', icon:I.md, label:'打开 Markdown', fn(){ openMd(n); }},
+    ...(!usesDocumentMarkdown() ? [
+      {id:'ref', icon:I.ext, label:'复制引用给 Agent', fn(){ copyObjectRef('node', n); }},
+      {sep:true},
+      {id:'export-node', icon:I.save, label:'导出此节点 (.zip)', fn(){ void exportNodePack(n, false); }},
+      {id:'export-tree', icon:I.save, label:'导出此节点及下游 (.zip)', fn(){ void exportNodePack(n, true); }},
+      {id:'import-under', icon:I.paste, label:'导入节点到此节点下…', fn(){ pickPackFile(parsed => importNodePack(parsed, { parent:n })); }},
+    ] : []),
     {sep:true},
-    {id:'export-node', icon:I.save, label:'导出此节点 (.zip)', fn(){ void exportNodePack(n, false); }},
-    {id:'export-tree', icon:I.save, label:'导出此节点及下游 (.zip)', fn(){ void exportNodePack(n, true); }},
-    {id:'import-under', icon:I.paste, label:'导入节点到此节点下…', fn(){ pickPackFile(parsed => importNodePack(parsed, { parent:n })); }},
-    {sep:true},
-    {id:'del', icon:I.trash, label:'删除', danger:true, fn(){ pushHistory();
+    {id:'del', icon:I.trash, label:'删除', danger:true, async fn(){
+      if (usesDocumentMarkdown() && !await leaveDocumentMarkdown()) return;
+      pushHistory();
       // 删除节点时保留方案线:目标节点边变灰色悬空,起点边删除
       for (const e of S.edges){
         if (e.to === n.id){ e.to = null; e.status = 'pending';
@@ -142,10 +146,12 @@ function edgeMenu(e, x, y){
     ...(e.to ? [] : [{id:'link', icon:I.node, label:'新建连接节点', fn(){ createTargetNode(e); }}]),
     {sep:true},
     {id:'ann', icon:I.ann, label:'添加标注', fn(){ addAnnotation('edge', e.id); }},
-    ...(window.LiveDotCloud?.active ? [] : [{id:'md', icon:I.md, label:'打开 Markdown', fn(){ openMd(e); }}]),
-    {id:'ref', icon:I.ext, label:'复制引用给 Agent', fn(){ copyObjectRef('edge', e); }},
+    {id:'md', icon:I.md, label:'打开 Markdown', fn(){ openMd(e); }},
+    ...(!usesDocumentMarkdown() ? [{id:'ref', icon:I.ext, label:'复制引用给 Agent', fn(){ copyObjectRef('edge', e); }}] : []),
     {sep:true},
-    {id:'del', icon:I.trash, label:'删除', danger:true, fn(){ pushHistory();
+    {id:'del', icon:I.trash, label:'删除', danger:true, async fn(){
+      if (usesDocumentMarkdown() && !await leaveDocumentMarkdown()) return;
+      pushHistory();
       S.edges = S.edges.filter(m => m.id!==e.id); select(null); render(); }}
   ], x, y);
 }
@@ -153,7 +159,7 @@ function canvasMenu(x, y){
   const w = toWorld(x, y);
   openMenu([
     {id:'new', icon:I.node, label:'新建节点', fn(){ pushHistory(); addNodeAt(w.x, w.y); }},
-    {id:'import-nodes', icon:I.paste, label:'导入节点…', fn(){ pickPackFile(parsed => importNodePack(parsed, { anchor:w })); }},
+    ...(!usesDocumentMarkdown() ? [{id:'import-nodes', icon:I.paste, label:'导入节点…', fn(){ pickPackFile(parsed => importNodePack(parsed, { anchor:w })); }}] : []),
     {id:'paste', icon:I.paste, label:'粘贴', fn(){ toast('剪贴板为空'); }}
   ], x, y);
 }

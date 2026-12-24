@@ -94,6 +94,9 @@ export function composeFallbackDocument(sourceDocument, canvasSnapshot, options 
           ? item.updatedRevision
           : Number.isInteger(original?.updatedRevision) ? original.updatedRevision : nextRevision,
       };
+      if ((collection === 'nodes' || collection === 'edges') && typeof item.markdownBody !== 'string') {
+        delete normalized.markdownBody;
+      }
       if (collection === 'anns') {
         normalized.source = 'human';
         normalized.priority = String(item?.priority ?? original?.priority ?? 'normal');

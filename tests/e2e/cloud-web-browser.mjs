@@ -136,7 +136,7 @@ function createMockServer() {
     });
   `;
   const freshSw = `
-    const CACHE = 'live-dot-map-v10';
+    const CACHE = 'live-dot-map-v11';
     self.addEventListener('message', e => { if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting(); });
     self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
     self.addEventListener('fetch', e => {
@@ -688,7 +688,7 @@ test('cloud-web 浏览器端到端验收与截图', { timeout: 90_000 }, async (
       }
       return Boolean(reg.active);
     });
-    // 服务器切到新版 v9 SW，再打开 /cloud/#/maps，验证不是 stale_sw_user 且命中真实 /api/auth/me
+    // 服务器切到新版 SW，再打开 /cloud/#/maps，验证不是 stale_sw_user 且命中真实 /api/auth/me
     state.swLegacyMode = false;
     const meHitsBefore = state.meHits;
     await swPage.goto(`${baseUrl}/cloud/#/maps`);

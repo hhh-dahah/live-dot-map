@@ -139,12 +139,14 @@ async function importMemoryPack(file, preParsed = null){
 }
 function importMapAny(){
   const inp = document.createElement('input');
-  inp.type = 'file'; inp.accept = '.zip,.json,application/zip,application/json';
+  inp.type = 'file';
+  inp.accept = usesDocumentMarkdown() ? '.json,application/json' : '.zip,.json,application/zip,application/json';
   inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return;
     if (/\.zip$/i.test(f.name)) return void importMemoryPack(f);
     try{
       const d = JSON.parse(await f.text());
+      if (!await leaveDocumentMarkdown()) return;
       const prepared = acceptMapDocument(d);
       toast(prepared.readOnly ? '已导入，但这个文件版本太新，只能看不能改' : (prepared.migrated ? '已导入旧版地图，已自动升级' : '已导入'));
     }catch(e){ window.LiveDotBridge?.logError?.('import.failed', e); toast('导入失败：文件不是有效的地图 JSON。'); }
@@ -167,6 +169,7 @@ function setupDrop(){
     const f = e.dataTransfer.files && e.dataTransfer.files[0];
     if (!f) return;
     if (/\.zip$/i.test(f.name)){
+      if (usesDocumentMarkdown()){ toast('请拖入 JSON 地图文件。'); return; }
       // 节点包拖进来就并入当前图、放在落点；整图记忆包仍然建成新地图。
       const anchor = toWorld(e.clientX, e.clientY);
       const parsed = await readPackFile(f);
@@ -176,6 +179,7 @@ function setupDrop(){
     if (!/\.json$/i.test(f.name)){ toast('请拖入 .zip 记忆包或 .json 地图文件。'); return; }
     try{
       const d = JSON.parse(await f.text());
+      if (!await leaveDocumentMarkdown()) return;
       const prepared = acceptMapDocument(d);
       toast(prepared.readOnly ? `已只读导入 ${f.name}（文件版本太新，不能改）` : `已导入:${f.name}${prepared.migrated ? '（旧版已自动升级）' : ''}`);
     }catch(err){ window.LiveDotBridge?.logError?.('import.failed', err); toast('导入失败：文件不是有效的地图 JSON。'); }
@@ -183,7 +187,48 @@ function setupDrop(){
 }
 setupDrop();
 /* ---- Markdown 查看/创建(直连文件夹时) ---- */
+function saveDocumentMarkdown(object, value){
+  const cloud = window.LiveDotCloud;
+  if (IO.readOnly || (cloud.isCloudEntry() && !cloud.canEditMarkdown())){
+    throw new Error('当前地图无法编辑，请检查登录和地图状态');
+  }
+  if (nodeById(object.id) !== object && edgeById(object.id) !== object){
+    throw new Error('当前对象已变化，请复制编辑内容后重新打开');
+  }
+  const previous = object.markdownBody;
+  object.markdownBody = value;
+  try{
+    const document = cloud.active
+      ? serializeForSave()
+      : window.LiveDotFallback.prepareFallbackDocument(serialize()).document;
+    if (new TextEncoder().encode(JSON.stringify(document)).byteLength > 2 * 1024 * 1024){
+      throw new Error('地图超过 2 MiB，请缩短正文后再保存');
+    }
+    if (!cloud.active){
+      const result = window.LiveDotLocalDraft?.flushDraft();
+      if (!result?.persisted){
+        throw new Error(result?.conflict ? '草稿在另一标签页已更新' : '浏览器未能写入草稿');
+      }
+    }
+  }finally{
+    if (previous === undefined) delete object.markdownBody;
+    else object.markdownBody = previous;
+  }
+  pushHistory({ deferSave:true });
+  object.markdownBody = value;
+  if (cloud.active) cloud.scheduleSave();
+  return { message:cloud.active ? '已写入地图，云端状态见顶栏' : '已保存到此浏览器' };
+}
+
 async function openMd(o){
+  if (usesDocumentMarkdown()){
+    if (!await leaveDocumentMarkdown()) return;
+    const kind = nodeById(o.id) === o ? 'node' : 'edge';
+    select(kind, o.id);
+    const content = typeof o.markdownBody === 'string' ? o.markdownBody : `# ${o.name || ''}\n\n`;
+    showMdEditor(o, 'index.md', content, '', value => saveDocumentMarkdown(o, value));
+    return;
+  }
   if (!o.md){ toast('暂无关联 Markdown'); return; }
   // 强协作模式统一通过本地桥读写，不依赖浏览器文件夹授权。
   if (window.LiveDotBridge?.active && typeof window.LiveDotBridge.readMarkdown === 'function'){
@@ -317,8 +362,10 @@ function mdRawIndexForLogical(raw, li){
 function showMdEditor(object, path, text, initialEtag, save, bundleOptions = null){
   // 编辑器不再是全局遮罩卡片,而是右侧 dock 的扩宽模式:内容挂进 #panel
   const panel = $('#panel');
+  const documentMarkdown = usesDocumentMarkdown();
   mdSession?.discard?.(); // 兜底:同一时刻只允许一个编辑器会话
   const root = document.createElement('div'); root.className = 'mdv-root';
+  root.classList.toggle('mdv-document', documentMarkdown);
   const header = document.createElement('header'); header.className = 'mdv-head';
   const back = document.createElement('button'); back.className = 'mdv-back-btn'; back.type = 'button'; back.title = '返回节点详情'; back.setAttribute('aria-label', '返回节点详情');
   back.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="width:13px;height:13px"><path d="m10 3.5-4.5 4.5L10 12.5"/></svg><span>详情</span>`;
@@ -340,7 +387,9 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
   bundleToggle.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h9A1.5 1.5 0 0 1 14 4.5v7A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/><path d="M6 3v10"/></svg><span>资料包</span>`;
   if (!bundleOptions?.bridge) bundleToggle.hidden = true;
   const close = document.createElement('button'); close.className = 'mdv-close'; close.type = 'button'; close.title = '关闭侧栏'; close.setAttribute('aria-label', '关闭侧栏'); close.innerHTML = I.x;
-  header.append(back, title, seg, openWrap, bundleToggle, close);
+  header.append(back, title, seg);
+  if (!documentMarkdown) header.append(openWrap, bundleToggle);
+  header.append(close);
   const bundle = bundleOptions?.bridge && bundleOptions.ownerKind && bundleOptions.ownerId ? bundleOptions : null;
   const body = document.createElement('div'); body.className = 'mdv-body';
   const editWrap = document.createElement('div'); editWrap.className = 'mdv-editwrap';
@@ -349,6 +398,7 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
   const stack = document.createElement('div'); stack.className = 'mdv-editstack';
   const mirror = document.createElement('div'); mirror.className = 'mdv-mirror'; mirror.setAttribute('aria-hidden', 'true');
   const editor = document.createElement('textarea'); editor.className = 'mdv-edit'; editor.value = text; editor.setAttribute('aria-label', `${object?.name || '节点'} Markdown 详情`);
+  if (documentMarkdown && IO.readOnly) editor.readOnly = true;
   editor.setAttribute('wrap', 'soft'); editor.spellcheck = false;
   stack.append(mirror, editor); editWrap.append(gutter, stack);
   const preview = document.createElement('div'); preview.className = 'mdv-preview'; preview.hidden = true;
@@ -359,9 +409,11 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
   sideHead.append(sideTitle, newFile); side.appendChild(sideHead);
   const fileList = document.createElement('div'); fileList.className = 'mdv-files'; side.appendChild(fileList);
   const resizer = document.createElement('div'); resizer.className = 'mdv-resizer'; resizer.title = '拖拽调整资料包宽度，双击折叠/展开';
-  body.append(editWrap, preview, resizer, side);
+  body.append(editWrap, preview);
+  if (!documentMarkdown) body.append(resizer, side);
   const footer = document.createElement('footer'); footer.className = 'mdv-foot';
   const status = document.createElement('span'); status.className = 'mdv-status'; status.textContent = '已打开';
+  if (documentMarkdown) status.setAttribute('role', 'status');
   const footActions = document.createElement('div'); footActions.className = 'mdv-foot-actions';
   /* 底部右侧「标记」高级感微面板 */
   const paletteWrap = document.createElement('div'); paletteWrap.className = 'mdv-palette-wrap';
@@ -613,11 +665,11 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
 
   const saveBtn = document.createElement('button'); saveBtn.type = 'button'; saveBtn.className = 'mdv-btn-save'; saveBtn.textContent = '保存'; saveBtn.title = '快捷键 Ctrl+S';
   const footHint = document.createElement('span'); footHint.className = 'mdv-foot-hint'; footHint.textContent = 'Esc 收起 · Ctrl+S 保存';
-  footActions.append(paletteWrap, saveBtn, footHint);
+  if (!editor.readOnly) footActions.append(paletteWrap, saveBtn, footHint);
   footer.append(status, footActions); root.append(header, body, footer);
   let files = Array.isArray(bundle?.files) ? bundle.files : [];
   let currentName = String(path).split(/[\\/]/).pop() || 'index.md';
-  let etag = initialEtag || ''; let savedText = text; let saving = false;
+  let etag = initialEtag || ''; let savedText = documentMarkdown ? editor.value : text; let saving = false;
 
   /* 资料包无级自由拉伸 + 磁吸贴边收起 */
   let sideWidth = Number(dockStore.get('mdv-side-w', 220)) || 220;
@@ -795,23 +847,33 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
       return out;
     }).join('\n');
   };
+  const escapePreview = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const escapeAttribute = s => escapePreview(s).replace(/"/g, '&quot;');
   /* 图片渲染:桥接模式走同源 /api/v1/assets/read;http(s) 直链原样;非桥接显示占位卡 */
   const mdImgHtml = (alt, raw) => {
-    let name = raw.replace(/&amp;/g, '&');
-    if (/^https?:\/\//i.test(name)) return `<img src="${name.replace(/"/g, '&quot;')}" alt="${alt}">`;
-    if (!bundle) return `<span class="mdv-imgph">图片仅本地桥模式可预览（${alt || name}）</span>`;
+    let name = raw;
+    if (/^https?:\/\//i.test(name)) return `<img src="${escapeAttribute(name)}" alt="${escapeAttribute(alt)}">`;
+    if (!bundle) return `<span class="mdv-imgph">图片仅本地桥模式可预览（${escapePreview(alt || name)}）</span>`;
     try { name = decodeURIComponent(name); } catch { /* 非编码名原样用 */ }
-    const src = bundle.bridge.assetReadUrl(bundle.ownerKind, bundle.ownerId, name).replace(/&/g, '&amp;');
-    return `<img src="${src}" alt="${alt}" loading="lazy">`;
+    const src = bundle.bridge.assetReadUrl(bundle.ownerKind, bundle.ownerId, name);
+    return `<img src="${escapeAttribute(src)}" alt="${escapeAttribute(alt)}" loading="lazy">`;
   };
   const mdMini = src => {
-    const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const inline = s => esc(s)
-      .replace(/&lt;mark&gt;/g, '<mark>').replace(/&lt;\/mark&gt;/g, '</mark>') // 放行 <mark>:重点标记渲染为高亮色
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, alt, name) => mdImgHtml(alt, name))
-      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '$1');
+    const inline = s => {
+      // 只替换原文，生成的标签和属性不会再被其他 Markdown 规则解析。
+      const tokens = /<\/?mark>|`([^`]+)`|\*\*([^*]+)\*\*|(!?)\[([^\]]*)\]\(([^)\s]+)\)/g;
+      let html = '', cursor = 0;
+      for (const match of s.matchAll(tokens)){
+        const [token, code, bold, image, label, url] = match;
+        html += escapePreview(s.slice(cursor, match.index));
+        if (token === '<mark>' || token === '</mark>') html += token;
+        else if (code !== undefined) html += `<code>${escapePreview(code)}</code>`;
+        else if (bold !== undefined) html += `<strong>${inline(bold)}</strong>`;
+        else html += image ? mdImgHtml(label, url) : escapePreview(label);
+        cursor = match.index + token.length;
+      }
+      return html + escapePreview(s.slice(cursor));
+    };
     const out = []; let list = null; let para = []; let code = null;
     let currentAuthor = null;
     const closeAuthor = () => { if (currentAuthor) { out.push('</div>'); currentAuthor = null; } };
@@ -822,7 +884,7 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
       if (agentStartMatch) {
         flushPara(); flushList(); closeAuthor();
         currentAuthor = 'agent';
-        out.push(`<div class="author-block agent"><div class="author-badge">✦ ${agentStartMatch[1]}</div>`);
+        out.push(`<div class="author-block agent"><div class="author-badge">✦ ${escapePreview(agentStartMatch[1])}</div>`);
         continue;
       }
       if (/^<!--\s*\/@author\s*-->/i.test(line) || /^<!--\s*@author:\s*(human|none|clear)\s*-->/i.test(line)){
@@ -830,7 +892,7 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
         continue;
       }
       if (/^\s*```/.test(line)){
-        if (code){ out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`); code = null; }
+        if (code){ out.push(`<pre><code>${escapePreview(code.join('\n'))}</code></pre>`); code = null; }
         else { flushPara(); flushList(); code = []; }
         continue;
       }
@@ -842,7 +904,7 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
       if (!line.trim()){ flushPara(); flushList(); continue; }
       flushList(); para.push(line);
     }
-    if (code) out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`);
+    if (code) out.push(`<pre><code>${escapePreview(code.join('\n'))}</code></pre>`);
     flushPara(); flushList(); closeAuthor();
     return out.join('');
   };
@@ -1064,7 +1126,16 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
       .catch(error => { bundle.bridge.logError?.('bundle.create.failed', error); status.textContent = `创建失败：${error?.message || '请重试'}`; toast('补充 Markdown 创建失败，当前编辑内容仍保留。'); });
   };
   /* 退出编辑模式:摘掉 .mdv-root、退回详情面板;有未保存时先弹确认 */
-  const destroyEditor = () => { if (autoSaveTimer) clearTimeout(autoSaveTimer); document.body.classList.remove('is-editing'); root.remove(); panel.classList.remove('editing'); mdSession = null; renderPanel(); };
+  const warnBeforeUnload = event => {
+    if (editor.value === savedText) return;
+    event.preventDefault();
+    event.returnValue = '';
+  };
+  const destroyEditor = () => {
+    if (autoSaveTimer) clearTimeout(autoSaveTimer);
+    if (documentMarkdown) window.removeEventListener('beforeunload', warnBeforeUnload);
+    document.body.classList.remove('is-editing'); root.remove(); panel.classList.remove('editing'); mdSession = null; renderPanel();
+  };
   const backToDetails = () => {
     if (editor.value !== savedText){
       void confirmDialog({ title: '返回详情', body: '还有未保存的修改，返回详情会放弃这些修改。', confirmLabel: '放弃并返回', cancelLabel: '继续编辑', danger: true })
@@ -1086,7 +1157,7 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
   close.onclick = closeEntirePanel;
   let autoSaveTimer = null;
   const doSave = async () => {
-    if (saving) return;
+    if (saving || (documentMarkdown && (editor.readOnly || editor.value === savedText))) return;
     saving = true;
     saveBtn.disabled = true;
     status.textContent = '保存中…';
@@ -1098,13 +1169,17 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
       etag = String(result?.etag || etag);
       savedText = finalText;
       const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      status.textContent = `✓ 已保存 (${timeStr})`;
+      status.textContent = documentMarkdown
+        ? (editor.value === savedText ? result.message : '● 未保存')
+        : `✓ 已保存 (${timeStr})`;
+      if (documentMarkdown && editor.value === savedText) window.removeEventListener('beforeunload', warnBeforeUnload);
       baseRaw = finalText;
       baseLogical = finalText;
       renderMirror(editor.value);
     }catch(error){
       status.textContent = `保存失败：${error?.message || '请重试'}`;
-      toast(Number(error?.status) === 409 ? '资料包有并发修改，请重新读取后合并；你的编辑内容已保留。' : '保存失败，编辑内容已保留。');
+      toast(documentMarkdown ? `${error?.message || '保存失败'}，编辑内容已保留。`
+        : Number(error?.status) === 409 ? '资料包有并发修改，请重新读取后合并；你的编辑内容已保留。' : '保存失败，编辑内容已保留。');
     }finally{
       saving = false;
       saveBtn.disabled = false;
@@ -1119,11 +1194,17 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
   };
   /* 编辑器内的未保存提示：只动本面板状态栏，不碰全局同步灯（未保存≠冲突）。 */
   editor.addEventListener('input', () => {
-    if (!saving) status.textContent = editor.value === savedText ? '✓ 已保存' : '● 未保存（Ctrl+S 保存）';
+    if (!saving) status.textContent = editor.value === savedText
+      ? (documentMarkdown ? '无未保存修改' : '✓ 已保存')
+      : '● 未保存（Ctrl+S 保存）';
     refreshHighlight();
-    scheduleAutoSave();
+    if (documentMarkdown){
+      if (editor.value === savedText) window.removeEventListener('beforeunload', warnBeforeUnload);
+      else window.addEventListener('beforeunload', warnBeforeUnload);
+    } else scheduleAutoSave();
   });
   editor.addEventListener('paste', async event => {
+    if (documentMarkdown) return;
     const item = [...(event.clipboardData?.items || [])].find(candidate => candidate.kind === 'file' && /^image\//i.test(candidate.type));
     const before = editor.value; const start = editor.selectionStart; const end = editor.selectionEnd;
     if (!item){

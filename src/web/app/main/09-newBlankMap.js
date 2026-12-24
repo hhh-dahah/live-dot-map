@@ -51,6 +51,7 @@ async function newBlankMap(){
     });
     if (!ok) return;
   }
+  if (!await leaveDocumentMarkdown()) return;
   // 演示模式：就地清空画布（可 Ctrl+Z 撤销）
   pushHistory();
   IO.sourceDocument = null; IO.sourceVersion = null;

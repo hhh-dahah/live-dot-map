@@ -1,14 +1,38 @@
 let mdSession = null; // { dirty():boolean, discard():void }
+function usesDocumentMarkdown(){
+  return !practiceMode && window.LiveDotEnv?.isOnline?.();
+}
+
+function markdownField(object){
+  const path = usesDocumentMarkdown() ? 'index.md' : object.md;
+  return field('Markdown', `<div class="v link" data-act="open-md">${I.md}<span class="mono">${esc(path)}</span>${I.ext}</div>`);
+}
+
+async function leaveDocumentMarkdown(){
+  const session = mdSession;
+  if (!usesDocumentMarkdown() || !session) return true;
+  if (session.dirty() && !await confirmDialog({
+    title: '有未保存的修改',
+    body: '当前 Markdown 还有未保存的修改，离开编辑器会放弃这些修改。',
+    confirmLabel: '放弃并离开', cancelLabel: '继续编辑', danger: true
+  })) return false;
+  if (session !== mdSession) return false;
+  session.discard();
+  return true;
+}
+
 function select(kind, id, defer = false){
   // 编辑中选中另一个对象:干净则静默回详情;有未保存则先确认
-  if (mdSession && kind && (S.sel?.kind !== kind || S.sel?.id !== id)){
+  if (mdSession && (kind || usesDocumentMarkdown()) && (S.sel?.kind !== kind || S.sel?.id !== id)){
+    const session = mdSession;
     if (mdSession.dirty()){
       const target = kind === 'node' ? nodeById(id)?.name : edgeById(id)?.name;
       void confirmDialog({
         title: '有未保存的修改',
-        body: `当前文档还有未保存的修改，切换到「${target || '新对象'}」会放弃这些修改。`,
-        confirmLabel: '放弃并切换', cancelLabel: '继续编辑', danger: true
-      }).then(ok => { if (!ok) return; mdSession?.discard(); select(kind, id, defer); });
+        body: kind ? `当前文档还有未保存的修改，切换到「${target || '新对象'}」会放弃这些修改。`
+          : '当前文档还有未保存的修改，关闭侧栏会放弃这些修改。',
+        confirmLabel: kind ? '放弃并切换' : '放弃并关闭', cancelLabel: '继续编辑', danger: true
+      }).then(ok => { if (!ok || mdSession !== session) return; session.discard(); select(kind, id, defer); });
       return;
     }
     mdSession.discard();
@@ -76,7 +100,7 @@ function renderPanel(){
         ${[['normal','普通'],['problem','问题'],['resolved','已解决']].map(([st,label]) => `<button class="${curStatus===st?'on':''}" data-val="${st}">${label}</button>`).join('')}
       </div>`) +
       sourceBlock(n) +
-      (window.LiveDotCloud?.active ? '' : field('Markdown', `<div class="v link" data-act="open-md">${I.md}<span class="mono">${esc(n.md)}</span>${I.ext}</div>`)) +
+      markdownField(n) +
       annBlock('node', n.id) +
       (!S.routes.some(r => r.source === n.id) && curStatus === 'problem'
         ? `<button class="addline" data-act="promote">${I.route} 从此问题建立路线</button>` : '') +
@@ -103,7 +127,7 @@ function renderPanel(){
       (e.status === 'success'
         ? field('目标节点', `<div class="v" style="cursor:default">${esc(nodeById(e.to)?.name || '—')}</div>`)
         : '') +
-      (window.LiveDotCloud?.active ? '' : field('Markdown', `<div class="v link" data-act="open-md">${I.md}<span class="mono">${esc(e.md)}</span>${I.ext}</div>`)) +
+      markdownField(e) +
       annBlock('edge', e.id) +
       `<button class="addline" data-act="toggle-archive">${e.archived ? '取消归档（恢复显示）' : '归档此方案（弱化显示，不删数据）'}</button>` +
       (S.showNums ? `<div class="pnum">编号 #${esc(e.id.slice(1))}</div>` : '');
@@ -168,6 +192,7 @@ async function archiveNode(n){
     danger: false
   });
   if (!ok) return;
+  if (!await leaveDocumentMarkdown()) return;
   pushHistory();
   n.archived = true;
   n.archivedAt = new Date().toISOString();

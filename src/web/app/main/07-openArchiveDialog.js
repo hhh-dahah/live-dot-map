@@ -163,7 +163,7 @@ async function openMapPopover(){
       list.appendChild(popoverItem('重命名地图…', '', () => renameMap()));
       list.appendChild(popoverItem('另存为新云端地图', '', () => { void window.LiveDotCloud.saveAsNew(); }));
     }
-    list.appendChild(popoverItem('仅导出拓扑 (.json)', 'Ctrl+S', () => exportMap()));
+    list.appendChild(popoverItem('导出地图 (.json)', 'Ctrl+S', () => exportMap()));
     popover.appendChild(list);
     popover.classList.add('on');
     placePopover($('#map-btn'), 280);
@@ -199,9 +199,10 @@ async function openMapPopover(){
   const sep = document.createElement('div'); sep.className = 'psep'; list.appendChild(sep);
   list.appendChild(popoverItem('新建地图', '', () => void newBlankMap()));
   list.appendChild(popoverItem('重命名地图…', '', () => renameMap()));
-  list.appendChild(popoverItem('导出记忆包 (.zip)', '含文档与附件', () => void exportMemoryPack()));
-  list.appendChild(popoverItem('仅导出拓扑 (.json)', 'Ctrl+S', () => exportMap()));
-  list.appendChild(popoverItem('导入地图 (.zip / .json)…', '', () => importMapAny()));
+  const online = usesDocumentMarkdown();
+  if (!online) list.appendChild(popoverItem('导出记忆包 (.zip)', '含文档与附件', () => void exportMemoryPack()));
+  list.appendChild(popoverItem(online ? '导出地图 (.json)' : '仅导出拓扑 (.json)', 'Ctrl+S', () => exportMap()));
+  list.appendChild(popoverItem(online ? '导入地图 (.json)…' : '导入地图 (.zip / .json)…', '', () => importMapAny()));
   if (!bridge?.active && !IO.mapFile){
     const sepCloud = document.createElement('div'); sepCloud.className = 'psep'; list.appendChild(sepCloud);
     list.appendChild(popoverItem('登录 / 云端地图', '把地图保存到服务器', () => { location.assign('/cloud/#/maps'); }));

@@ -1,10 +1,10 @@
 /* 活点地图 PWA service worker:离线可用;不拦截 /api/* 与 /cloud/ 请求。
    HTML 走「网络优先」(拿最新版,离线回落缓存),静态资源走「缓存优先」。
-   v10:刷新离线画布与首页缓存。
+   v11:刷新含线上 Markdown 编辑器和新版入口的缓存。
    v9:放行 /api/* 与 /cloud/ 请求,升级缓存版本并在 activate 时清空旧缓存;
    不在 install 阶段调用 skipWaiting(),仅在收到页面 SKIP_WAITING 消息时主动接管,
    避免 Chromium 在刷新/导航途中替换旧 SW 导致页面卡死。 */
-const CACHE = 'live-dot-map-v10';
+const CACHE = 'live-dot-map-v11';
 const SHELL = [
   './',
   './app.html',

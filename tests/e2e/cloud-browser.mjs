@@ -633,8 +633,8 @@ try {
             });
           }
           const keys = await caches.keys();
-          if (!keys.includes('live-dot-map-v10')) {
-            throw new Error(`expected live-dot-map-v10 in caches, got: ${keys.join(',')}`);
+          if (!keys.includes('live-dot-map-v11')) {
+            throw new Error(`expected live-dot-map-v11 in caches, got: ${keys.join(',')}`);
           }
         });
         // 旧页面未关闭时刷新不应卡死
@@ -649,7 +649,7 @@ try {
           const deadline = Date.now() + 8000;
           while (Date.now() < deadline) {
             const keys = await caches.keys();
-            if (navigator.serviceWorker.controller && keys.includes('live-dot-map-v10') && !keys.includes('live-dot-map-v8')) {
+            if (navigator.serviceWorker.controller && keys.includes('live-dot-map-v11') && !keys.includes('live-dot-map-v8')) {
               return;
             }
             await new Promise((r) => setTimeout(r, 50));
