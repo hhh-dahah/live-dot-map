@@ -12,10 +12,11 @@ const maps = `${base}/cloud/#/maps`;
 const login = `${base}/cloud/#/login`;
 const register = `${base}/cloud/#/register`;
 const shots = process.env.I1_SCREENSHOTS;
+const bundleShotsOnly = process.env.U7_SCREENSHOTS_ONLY === '1';
 const template = JSON.parse(await readFile(new URL('../../agent-kit/map.template.json', import.meta.url)));
 expect.configure({ timeout: 7000 });
 
-test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t => {
+test('real cloud preview on desktop and touch', { timeout: 450_000 }, async t => {
   assert.ok(!shots || isAbsolute(shots), 'I1_SCREENSHOTS must be absolute');
   assert.ok(!process.env.I1_WIDTH || ['390', '1440'].includes(process.env.I1_WIDTH), 'I1_WIDTH must be 390 or 1440');
   if (shots) await mkdir(shots, { recursive: true });
@@ -28,13 +29,13 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
       for (const mobile of [false, true]) {
         const width = mobile ? 390 : 1440;
         if (process.env.I1_WIDTH && Number(process.env.I1_WIDTH) !== width) continue;
-        await t.test(`${width}px`, { timeout: 160_000 }, async () => {
+        await t.test(`${width}px`, { timeout: 210_000 }, async () => {
           const contexts = [];
           const run = randomBytes(6).toString('hex');
           const user = `i1${run}a`, other = `i1${run}b`;
           const password = randomBytes(16).toString('hex');
-          const context = async () => {
-            const ctx = await browser.newContext({ viewport: { width, height: mobile ? 844 : 900 },
+          const context = async (engine = browser) => {
+            const ctx = await engine.newContext({ viewport: { width, height: mobile ? 844 : 900 },
               isMobile: mobile, hasTouch: mobile });
             contexts.push(ctx);
             ctx.setDefaultTimeout(7000);
@@ -46,9 +47,9 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
           const button = (p, name) => p.getByRole('button', { name, exact: true });
           const link = (p, name) => p.getByRole('link', { name, exact: true });
           const go = (p, url) => p.goto(url, { waitUntil: 'domcontentloaded' });
-          const visible = loc => loc.waitFor({ state: 'visible' });
+          const visible = loc => loc.waitFor({ state: 'visible', timeout:7000 });
           const shot = async (p, filename) => {
-            if (shots) await p.screenshot({ path: join(shots, `${width}-${filename}.png`),
+            if (shots && (!bundleShotsOnly || filename.startsWith('u7-'))) await p.screenshot({ path: join(shots, `${width}-${filename}.png`),
               animations: 'disabled', timeout: 5000,
               mask: [p.locator('input[type=password], input[autocomplete=current-password], input[autocomplete=new-password]')] });
           };
@@ -93,8 +94,12 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
           const markdownLink = p => p.locator('#panel [data-act=open-md]');
           const editor = p => p.locator('.mdv-edit');
           async function showDetails(p){
-            if (mobile && !await markdownLink(p).isVisible()) await hit(p.locator('#panel-sheet-toggle'));
+            await expect(p.locator('#panel')).toHaveClass(/\bon\b/);
+            if (mobile && await p.locator('#panel-sheet-toggle[aria-expanded="false"]').isVisible()){
+              await hit(p.locator('#panel-sheet-toggle[aria-expanded="false"]'));
+            }
             await expect(markdownLink(p)).toHaveText('index.md');
+            await expect(markdownLink(p)).toBeVisible();
           }
           async function openNodeMarkdown(p, id){
             await hit(p.locator('.node[data-id="' + id + '"]'));
@@ -108,6 +113,29 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
             await editor(p).fill(text);
             await hit(p.locator('.mdv-btn-save'));
             await expect(p.locator('.mdv-status')).toContainText(status);
+          }
+          const bundleButton = p => button(p, '资料包');
+          const bundleFile = (p, name) => p.locator('.mdv-name').filter({ hasText:name === 'index.md' ? /^index\.md · 主文档$/ : name });
+          async function showBundle(p){
+            if (!await p.locator('.mdv-side').isVisible()) await hit(bundleButton(p));
+            await visible(p.locator('.mdv-side'));
+          }
+          async function pickBundleFile(p, name){
+            await showBundle(p);
+            await hit(bundleFile(p, name));
+            await expect(p.locator('.mdv-title')).toHaveText(name);
+          }
+          async function newBundleFile(p, value){
+            await showBundle(p);
+            await hit(button(p, '新建补充 Markdown'));
+            await p.getByRole('textbox', { name:'文件名', exact:true }).fill(value);
+            await hit(button(p, '新建'));
+            await expect(p.locator('.mdv-title')).toHaveText(value.endsWith('.md') ? value : `${value}.md`);
+          }
+          async function manageBundleFile(p, name, action){
+            await showBundle(p);
+            await hit(button(p, `管理 ${name}`));
+            await hit(p.locator(`#menu [data-mi=mdv-${action}]`));
           }
           const addNote = async (p, value, x = 115, y = 420) => {
             await hit(p.locator('[data-tool=ann]'));
@@ -134,6 +162,7 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
           };
           let stage = '01-tour';
           let page;
+          let readbackBrowser;
           try {
             const ctx = await context();
             page = await ctx.newPage();
@@ -237,7 +266,6 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
             const openFresh = await page.evaluate(() => LiveDotCloud.version);
             await hit(page.locator('.node[data-id="' + nodeId + '"]'));
             await showDetails(page);
-            await markdownLink(page).scrollIntoViewIfNeeded();
             await shot(page, 'u6-node-panel');
             if (mobile) await hit(markdownLink(page));
             else {
@@ -245,7 +273,9 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
               await hit(page.locator('#menu [data-mi=md]'));
             }
             await expect(editor(page)).toHaveValue(/^# 新节点\d+\n\n$/);
-            await expect(page.locator('.mdv-bundle-toggle, .mdv-side, .mdv-openwrap')).toHaveCount(0);
+            await expect(bundleButton(page)).toBeVisible();
+            await expect(bundleButton(page)).toHaveAttribute('aria-expanded', String(!mobile));
+            await expect(page.locator('.mdv-openwrap')).toHaveCount(0);
             await hit(page.locator('.mdv-btn-save'));
             await backToDetails(page);
             assert.equal(await page.evaluate(() => LiveDotCloud.version), openFresh);
@@ -301,11 +331,115 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
             await page.keyboard.press('Control+y');
             assert.equal((await redoPut).request().postDataJSON().document.nodes.find(n => n.id === nodeId).markdownBody, text);
             await saved(page);
+            stage = 'u7-node-bundle';
+            await openNodeMarkdown(page, nodeId);
+            await showBundle(page);
+            await expect(page.locator('.mdv-name')).toHaveCount(1);
+            await expect(bundleFile(page, 'index.md')).toHaveAttribute('aria-current', 'true');
+            await expect(page.locator('.mdv-act')).toHaveCount(0);
+            if (mobile){
+              for (const control of [bundleButton(page), button(page, '新建补充 Markdown'), bundleFile(page, 'index.md')]){
+                const size = await control.boundingBox();
+                assert.ok(size.width >= 44 && size.height >= 44);
+              }
+              assert.ok((await editor(page).boundingBox()).width >= 300);
+            }
+            await hit(button(page, '新建补充 Markdown'));
+            const filename = page.getByRole('textbox', { name:'文件名', exact:true });
+            const createDialog = page.getByRole('dialog', { name:'新建补充 Markdown' });
+            for (const [value, error] of [[' ', '请输入文件名'], ['INDEX.MD', '主文档'], ['a/b', '非法字符'], ['<script>', '非法字符']]){
+              await filename.fill(value);
+              await hit(button(page, '新建'));
+              await expect(createDialog).toContainText(error);
+              await expect(page.locator('.mdv-name')).toHaveCount(1);
+            }
+            await filename.fill('会议笔记');
+            await shot(page, 'u7-new');
+            await hit(button(page, '新建'));
+            await expect(editor(page)).toHaveValue('# 会议笔记\n\n');
+            await saved(page);
+            await hit(button(page, '新建补充 Markdown'));
+            await filename.fill('会议笔记.MD');
+            await hit(button(page, '新建'));
+            await expect(createDialog).toContainText('已有同名文件');
+            await hit(button(page, '取消'));
+            const notesText = '# 会议笔记\n\n**决定**：先整理演示资料，再记录下一步。';
+            const notesPut = response(page, 'PUT', mapApi, 200);
+            await writeMarkdown(page, notesText, '已写入地图');
+            assert.deepEqual((await notesPut).request().postDataJSON().document.nodes.find(n => n.id === nodeId).markdownFiles,
+              [{ name:'会议笔记.md', body:notesText }]);
+            await saved(page);
+            await editor(page).fill(notesText + '\n补记');
+            const checklist = '演示验收清单与跨设备核对记录说明';
+            await newBundleFile(page, checklist);
+            const checklistText = '# 演示验收清单\n\n- 登录并建立地图\n- 保存资料并在另一浏览器查阅';
+            await writeMarkdown(page, checklistText, '已写入地图');
+            await saved(page);
+            await showBundle(page);
+            await expect(page.locator('.mdv-name')).toHaveText(['index.md · 主文档', '会议笔记.md', `${checklist}.md`]);
+            await expect(bundleFile(page, `${checklist}.md`)).toHaveAttribute('aria-current', 'true');
+            await shot(page, 'u7-list');
+            await pickBundleFile(page, '会议笔记.md');
+            await expect(editor(page)).toHaveValue(notesText + '\n补记');
+            await shot(page, 'u7-switched');
+            const unsafe = '<script>window.previewUnsafe=1</script>\n<img src=x onerror=window.previewUnsafe=1>';
+            await editor(page).fill(unsafe);
+            await hit(button(page, '预览'));
+            await expect(page.locator('.mdv-preview')).toContainText('<script>');
+            await expect(page.locator('.mdv-preview :is(script,[onerror])')).toHaveCount(0);
+            await hit(button(page, '编辑'));
+            await writeMarkdown(page, oversized, '超过 2 MiB');
+            await showBundle(page);
+            await hit(bundleFile(page, 'index.md'));
+            await expect(page.locator('.mdv-status')).toContainText('超过 2 MiB');
+            assert.equal(await editor(page).evaluate(el => el.value.length), oversized.length);
+            await editor(page).fill(notesText + '\n补记');
+            await manageBundleFile(page, '会议笔记.md', 'rename');
+            await filename.fill('会议纪要');
+            await hit(button(page, '重命名'));
+            await expect(editor(page)).toHaveValue(notesText + '\n补记');
+            await saved(page);
+            await editor(page).fill(notesText + '\n改名后记录');
+            for (const selector of ['.mdv-back-btn', '.mdv-close', '#canvas-home', '#canvas-account']){
+              await hit(page.locator(selector));
+              await hit(button(page, '继续编辑'));
+              await expect(editor(page)).toHaveValue(notesText + '\n改名后记录');
+            }
+            const bundleUnload = page.waitForEvent('dialog', { timeout:5000 });
+            const preventedReload = page.reload().catch(() => null);
+            const bundleWarning = await bundleUnload;
+            assert.equal(bundleWarning.type(), 'beforeunload');
+            await bundleWarning.dismiss();
+            await preventedReload;
+            await expect(editor(page)).toHaveValue(notesText + '\n改名后记录');
+            await manageBundleFile(page, '会议纪要.md', 'delete');
+            await hit(page.getByRole('dialog', { name:'删除补充 Markdown' }).getByRole('button', { name:'删除', exact:true }));
+            await expect(bundleFile(page, '会议纪要.md')).toHaveCount(0);
+            await expect(editor(page)).toHaveValue(text);
+            await saved(page);
+            const bundleUndo = response(page, 'PUT', mapApi, 200);
+            await hit(button(page, '撤销删除'));
+            assert.ok((await bundleUndo).request().postDataJSON().document.nodes.find(n => n.id === nodeId).markdownFiles
+              .some(file => file.name === '会议纪要.md' && file.body === notesText + '\n改名后记录'));
+            await saved(page);
+            const bundleRedo = response(page, 'PUT', mapApi, 200);
+            await page.keyboard.press('Control+y');
+            assert.equal((await bundleRedo).request().postDataJSON().document.nodes.find(n => n.id === nodeId).markdownFiles.length, 1);
+            await saved(page);
+            const restoreBundle = response(page, 'PUT', mapApi, 200);
+            await page.keyboard.press('Control+z');
+            await restoreBundle;
+            await saved(page);
+            await openNodeMarkdown(page, nodeId);
+            await pickBundleFile(page, '会议纪要.md');
+            await expect(editor(page)).toHaveValue(notesText + '\n改名后记录');
+            await backToDetails(page);
             await hit(page.locator('#map-btn'));
             const exportFile = page.waitForEvent('download');
             await hit(page.getByText('导出地图 (.json)', { exact:true }));
             const exportedMarkdown = JSON.parse(await readFile(await (await exportFile).path(), 'utf8'));
             assert.equal(exportedMarkdown.nodes.find(n => n.id === nodeId).markdownBody, text);
+            assert.equal(exportedMarkdown.nodes.find(n => n.id === nodeId).markdownFiles.length, 2);
 
             stage = 'u6-markdown-edge';
             if (mobile && await markdownLink(page).isVisible()) await hit(page.locator('#panel-sheet-toggle'));
@@ -320,12 +454,16 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
             await writeMarkdown(page, edgeText, '已写入地图');
             await saved(page);
             const edgeId = await page.evaluate(() => S.sel.id);
+            const edgeSupplement = '# 方案补充\n\n先记录可验证的结果。';
+            await newBundleFile(page, '验证.md');
+            await writeMarkdown(page, edgeSupplement, '已写入地图');
+            await saved(page);
             if (!mobile){
-              await editor(page).fill(edgeText + '\n未保存方案正文');
+              await editor(page).fill(edgeSupplement + '\n未保存方案正文');
               await hit(page.locator('.node[data-id="' + nodeId + '"]'));
               await hit(button(page, '继续编辑'));
-              await expect(editor(page)).toHaveValue(edgeText + '\n未保存方案正文');
-              await editor(page).fill(edgeText);
+              await expect(editor(page)).toHaveValue(edgeSupplement + '\n未保存方案正文');
+              await editor(page).fill(edgeSupplement);
             }
             await backToDetails(page);
             await page.reload();
@@ -333,8 +471,15 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
             await visible(note(page, '跨浏览器核对标注'));
             await openNodeMarkdown(page, nodeId);
             await expect(editor(page)).toHaveValue(text);
+            await pickBundleFile(page, '会议纪要.md');
+            await expect(editor(page)).toHaveValue(notesText + '\n改名后记录');
+            await pickBundleFile(page, `${checklist}.md`);
+            await expect(editor(page)).toHaveValue(checklistText);
             await backToDetails(page);
-            const clean = await (await context()).newPage();
+            readbackBrowser = await chromium.launch({ channel:'msedge', timeout:10_000,
+              args:['--host-resolver-rules=MAP preview.ldm.test 127.0.0.1, MAP * ~NOTFOUND',
+                '--no-proxy-server', `--unsafely-treat-insecure-origin-as-secure=${base}`] });
+            const clean = await (await context(readbackBrowser)).newPage();
             await go(clean, login);
             await signIn(clean);
             await mapsReady(clean);
@@ -344,6 +489,11 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
             await expect(clean.locator('.node[data-id]')).toHaveCount(initialNodes + 1);
             await openNodeMarkdown(clean, nodeId);
             await expect(editor(clean)).toHaveValue(text);
+            await pickBundleFile(clean, '会议纪要.md');
+            await expect(editor(clean)).toHaveValue(notesText + '\n改名后记录');
+            await pickBundleFile(clean, `${checklist}.md`);
+            await expect(editor(clean)).toHaveValue(checklistText);
+            await pickBundleFile(clean, 'index.md');
             await hit(button(clean, '预览'));
             await expect(clean.locator('.mdv-preview h1')).toHaveText('演示节点正文');
             await backToDetails(clean);
@@ -354,6 +504,8 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
             await expect(editor(clean)).toHaveValue(edgeText);
             await hit(button(clean, '预览'));
             await expect(clean.locator('.mdv-preview h1')).toHaveText('方案验证');
+            await pickBundleFile(clean, '验证.md');
+            await expect(clean.locator('.mdv-preview h1')).toHaveText('方案补充');
             await backToDetails(clean);
             await finish(clean, stage);
             await clean.context().close();
@@ -367,10 +519,15 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
             await hit(markdownLink(guest));
             const draftText = '# 匿名正文\n\n刷新和登录后都可查看。';
             await writeMarkdown(guest, draftText, '已保存到此浏览器');
+            const draftExtra = '# 匿名资料\n\n登录转存后保留补充文件。';
+            await newBundleFile(guest, '匿名资料');
+            await writeMarkdown(guest, draftExtra, '已保存到此浏览器');
             const guestNodeId = await guest.evaluate(() => S.nodes[0].id);
             await guest.reload();
             await openNodeMarkdown(guest, guestNodeId);
             await expect(editor(guest)).toHaveValue(draftText);
+            await pickBundleFile(guest, '匿名资料.md');
+            await expect(editor(guest)).toHaveValue(draftExtra);
             await backToDetails(guest);
             await hit(guest.locator('#canvas-account'));
             await hit(guest.locator('#status-popover .primary'));
@@ -380,6 +537,8 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
             await saved(guest);
             await openNodeMarkdown(guest, guestNodeId);
             await expect(editor(guest)).toHaveValue(draftText);
+            await pickBundleFile(guest, '匿名资料.md');
+            await expect(editor(guest)).toHaveValue(draftExtra);
             await backToDetails(guest);
             await go(guest, maps);
             const guestMap = guest.locator('.map-card').filter({ hasNot: guest.locator(`a[href="${new URL(mapUrl).pathname + new URL(mapUrl).search}"]`) });
@@ -413,6 +572,7 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
             await addNote(page, '第一页面改动', 130, 490);
             await saved(page);
             await openNodeMarkdown(second, nodeId);
+            await pickBundleFile(second, '会议纪要.md');
             const conflictReply = response(second, 'PUT', mapApi, 409);
             const conflictText = '# 冲突正文\n\n保留在地图副本。';
             await writeMarkdown(second, conflictText, '已写入地图');
@@ -429,7 +589,7 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
             await expect(second).not.toHaveURL(mapUrl);
             await saved(second);
             await visible(note(second, '第二页面改动'));
-            assert.equal(await second.evaluate(id => S.nodes.find(n => n.id === id).markdownBody, nodeId), conflictText);
+            assert.equal(await second.evaluate(id => S.nodes.find(n => n.id === id).markdownFiles[0].body, nodeId), conflictText);
             await page.reload();
             await saved(page);
             await visible(note(page, '第一页面改动'));
@@ -438,8 +598,25 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
             console.log(`${width} PASS ${stage}`);
 
             stage = '06-recovery';
+            await openNodeMarkdown(page, nodeId);
+            await pickBundleFile(page, '会议纪要.md');
+            const disconnectedText = '# 断网期间的资料';
+            await ctx.setOffline(true);
+            try {
+              await writeMarkdown(page, disconnectedText, '已写入地图');
+              await visible(page.locator('#cloud-bar[data-state=offline]'));
+              await expect(editor(page)).toHaveValue(disconnectedText);
+            } finally { await ctx.setOffline(false); }
+            await saved(page, 35_000);
+            await page.reload();
+            await saved(page);
+            await openNodeMarkdown(page, nodeId);
+            await pickBundleFile(page, '会议纪要.md');
+            await expect(editor(page)).toHaveValue(disconnectedText);
+            await backToDetails(page);
             await stack.stopBackend();
             await openNodeMarkdown(page, nodeId);
+            await pickBundleFile(page, '会议纪要.md');
             const unavailable = response(page, 'PUT', mapApi, 502);
             const offlineText = '# 离线期间的正文';
             await writeMarkdown(page, offlineText, '已写入地图');
@@ -455,7 +632,7 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
             await page.reload();
             await saved(page);
             await visible(note(page, '停机期间改动'));
-            assert.equal(await page.evaluate(id => S.nodes.find(n => n.id === id).markdownBody, nodeId), offlineText);
+            assert.equal(await page.evaluate(id => S.nodes.find(n => n.id === id).markdownFiles[0].body, nodeId), offlineText);
             stack.expire(user);
             const unauthorized = response(page, 'PUT', mapApi, 401);
             await addNote(page, '会话过期后改动', 160, 615);
@@ -512,6 +689,8 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
               'i1-local.json', Buffer.from(JSON.stringify({ ...exportedMarkdown, name: 'I1 导入本机地图' })));
             await visible(local.locator('#proj-name').filter({ hasText: 'I1 导入本机地图' }));
             assert.equal(await local.evaluate(id => S.nodes.find(n => n.id === id).markdownBody, nodeId), text);
+            assert.deepEqual(await local.evaluate(id => S.nodes.find(n => n.id === id).markdownFiles, nodeId),
+              exportedMarkdown.nodes.find(n => n.id === nodeId).markdownFiles);
             await finish(local, stage);
 
             stage = '09-large-map';
@@ -625,6 +804,7 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
             assert.deepEqual(autoUploads, []);
             await addNote(stale, '换账号后旧页面不保存', 210, 660);
             await openNodeMarkdown(stale, nodeId);
+            await pickBundleFile(stale, '会议纪要.md');
             await writeMarkdown(stale, '# 换账号后的旧页正文', '当前地图无法编辑');
             await expect(editor(stale)).toHaveValue('# 换账号后的旧页正文');
             await hit(stale.locator('.mdv-close'));
@@ -657,7 +837,8 @@ test('real cloud preview on desktop and touch', { timeout: 360_000 }, async t =>
             const location = error.stack?.split('\n').filter(line => /cloud-preview-real\.mjs:/.test(line)).slice(0, 3).join('\n');
             throw new Error(`${message}\n${location?.trim() ?? ''}`);
           } finally {
-            await Promise.all(contexts.map(ctx => ctx.close()));
+            try { await Promise.all(contexts.map(ctx => ctx.close())); }
+            finally { await readbackBrowser?.close(); }
           }
         });
       }

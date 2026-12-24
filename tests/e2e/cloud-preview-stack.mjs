@@ -52,11 +52,10 @@ export async function launchStack() {
     child.on('error', () => {});
     return child;
   };
-  async function stop(child, tree = false) {
+  async function stop(child) {
     if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
     const exited = once(child, 'exit', { signal: AbortSignal.timeout(8_000) });
-    if (tree) execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], options);
-    else child.kill();
+    child.kill();
     await exited;
   }
   async function waitHealthy() {
@@ -67,7 +66,7 @@ export async function launchStack() {
       if (res?.ok && (await res.json()).status === 'ok') return;
       await delay(200);
     }
-    throw new Error(`Local stack did not become healthy on ${backendPort} and ${proxyPort}`);
+    throw new Error(`Local stack did not become healthy on ${backendPort} and ${proxyPort} (backend exit: ${backend.exitCode}, proxy exit: ${proxy.exitCode})`);
   }
   const stopBackend = () => stop(backend);
   async function startBackend() {
@@ -91,14 +90,14 @@ export async function launchStack() {
     } finally {
       try { await stopBackend(); }
       finally {
-        try { await stop(proxy, true); }
+        try { await stop(proxy); }
         finally { await rm(scratch, { recursive: true, force: true }); }
       }
     }
   }
   try {
     execFileSync(jarTool, ['xf', jarFile, connector], { ...options, cwd: scratch });
-    proxy = start('cmd.exe', ['/d', '/c', `npm run cloud:dev -- --host 127.0.0.1 --port ${proxyPort}`], proxyEnv);
+    proxy = start(process.execPath, ['scripts/cloud-dev.mjs', '--host', '127.0.0.1', '--port', String(proxyPort)], proxyEnv);
     await startBackend();
     return { accounts, startBackend, stopBackend, expire: user => db('expire', user), close };
   } catch (error) {

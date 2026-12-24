@@ -187,7 +187,7 @@ function setupDrop(){
 }
 setupDrop();
 /* ---- Markdown 查看/创建(直连文件夹时) ---- */
-function saveDocumentMarkdown(object, value){
+function saveDocumentMarkdown(object, field, value){
   const cloud = window.LiveDotCloud;
   if (IO.readOnly || (cloud.isCloudEntry() && !cloud.canEditMarkdown())){
     throw new Error('当前地图无法编辑，请检查登录和地图状态');
@@ -195,8 +195,12 @@ function saveDocumentMarkdown(object, value){
   if (nodeById(object.id) !== object && edgeById(object.id) !== object){
     throw new Error('当前对象已变化，请复制编辑内容后重新打开');
   }
-  const previous = object.markdownBody;
-  object.markdownBody = value;
+  const previous = object[field];
+  const write = next => {
+    if (next === undefined) delete object[field];
+    else object[field] = next;
+  };
+  write(value);
   try{
     const document = cloud.active
       ? serializeForSave()
@@ -211,13 +215,43 @@ function saveDocumentMarkdown(object, value){
       }
     }
   }finally{
-    if (previous === undefined) delete object.markdownBody;
-    else object.markdownBody = previous;
+    write(previous);
   }
   pushHistory({ deferSave:true });
-  object.markdownBody = value;
+  write(value);
   if (cloud.active) cloud.scheduleSave();
   return { message:cloud.active ? '已写入地图，云端状态见顶栏' : '已保存到此浏览器' };
+}
+
+function documentMarkdownBundle(object, ownerKind){
+  const files = () => object.markdownFiles || [];
+  const writeFiles = next => saveDocumentMarkdown(object, 'markdownFiles', next.length ? next : undefined);
+  const indexBody = () => typeof object.markdownBody === 'string' ? object.markdownBody : `# ${object.name || ''}\n\n`;
+  return {
+    ownerKind, ownerId:String(object.id),
+    list: () => [{ name:'index.md', isIndex:true }, ...files().map(({ name }) => ({ name }))],
+    read: name => {
+      if (name === 'index.md') return indexBody();
+      const file = files().find(file => file.name === name);
+      if (!file) throw new Error('文件已变化，请重新打开资料包');
+      return file.body;
+    },
+    validateName: (value, original) => {
+      const name = window.LiveDotFallback.documentMarkdownName(value);
+      if (files().some(file => file.name !== original && file.name.toLowerCase() === name.toLowerCase())){
+        throw new Error('已有同名文件');
+      }
+      return name;
+    },
+    save: (name, body) => {
+      if (name === 'index.md') return saveDocumentMarkdown(object, 'markdownBody', body);
+      if (!files().some(file => file.name === name)) throw new Error('文件已变化，请重新打开资料包');
+      return writeFiles(files().map(file => file.name === name ? { name, body } : file));
+    },
+    create: name => writeFiles([...files(), { name, body:`# ${name.slice(0, -3)}\n\n` }]),
+    rename: (original, name) => writeFiles(files().map(file => file.name === original ? { ...file, name } : file)),
+    remove: name => writeFiles(files().filter(file => file.name !== name)),
+  };
 }
 
 async function openMd(o){
@@ -225,8 +259,8 @@ async function openMd(o){
     if (!await leaveDocumentMarkdown()) return;
     const kind = nodeById(o.id) === o ? 'node' : 'edge';
     select(kind, o.id);
-    const content = typeof o.markdownBody === 'string' ? o.markdownBody : `# ${o.name || ''}\n\n`;
-    showMdEditor(o, 'index.md', content, '', value => saveDocumentMarkdown(o, value));
+    const bundle = documentMarkdownBundle(o, kind);
+    showMdEditor(o, 'index.md', bundle.read('index.md'), '', null, bundle);
     return;
   }
   if (!o.md){ toast('暂无关联 Markdown'); return; }
@@ -286,7 +320,7 @@ async function openMd(o){
   }
 }
 /* 面板级确认框(未保存守卫):复用 ld-dialog 视觉,返回 Promise<boolean> */
-function confirmDialog({ title, body, confirmLabel = '确定', cancelLabel = '取消', danger = false }){
+function confirmDialog({ title, body, confirmLabel = '确定', cancelLabel = '取消', danger = false, nameField }){
   return new Promise(resolve => {
     const ov = document.createElement('div'); ov.className = 'ld-dialog-ov';
     const card = document.createElement('div'); card.className = 'ld-dialog';
@@ -297,13 +331,30 @@ function confirmDialog({ title, body, confirmLabel = '确定', cancelLabel = '�
     const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'mdv-btn'; cancel.textContent = cancelLabel;
     const ok = document.createElement('button'); ok.type = 'button'; ok.className = `ld-dialog-primary${danger ? ' danger' : ''}`; ok.textContent = confirmLabel;
     const done = v => { ov.remove(); resolve(v); };
-    cancel.addEventListener('click', () => done(false));
-    ok.addEventListener('click', () => done(true));
-    ov.addEventListener('pointerdown', e => { if (e.target === ov) done(false); });
-    ov.addEventListener('keydown', e => { if (e.key === 'Escape') done(false); });
+    const cancelled = nameField ? null : false;
+    cancel.addEventListener('click', () => done(cancelled));
+    ov.addEventListener('pointerdown', e => { if (e.target === ov) done(cancelled); });
+    ov.addEventListener('keydown', e => { if (e.key === 'Escape') done(cancelled); });
     if (cancelLabel === null) actions.append(ok); else actions.append(cancel, ok);
-    card.append(h, p, actions); ov.appendChild(card);
-    document.body.appendChild(ov); ok.focus();
+    card.append(h, p);
+    let input;
+    if (nameField){
+      card.classList.add('mdv-name-dialog');
+      input = document.createElement('input'); input.type = 'text'; input.value = nameField.value;
+      input.setAttribute('aria-label', '文件名');
+      p.setAttribute('aria-live', 'polite');
+      ok.onclick = () => {
+        try { done(nameField.validate(input.value)); }
+        catch (error) { p.textContent = error.message; input.setAttribute('aria-invalid', 'true'); input.focus(); }
+      };
+      input.oninput = () => { p.textContent = body; input.removeAttribute('aria-invalid'); };
+      input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing){ e.preventDefault(); ok.click(); } };
+      card.append(input);
+    } else ok.onclick = () => done(true);
+    card.append(actions); ov.appendChild(card);
+    document.body.appendChild(ov);
+    (input || ok).focus();
+    input?.select();
   });
 }
 /* ---------- 人写高亮:<mark> 解析/生成 + 会话 diff(决策 8) ---------- */
@@ -385,12 +436,13 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
   openWrap.append(splitBtn, menu);
   const bundleToggle = document.createElement('button'); bundleToggle.className = 'mdv-bundle-toggle'; bundleToggle.type = 'button'; bundleToggle.title = '展开/折叠资料包列表';
   bundleToggle.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h9A1.5 1.5 0 0 1 14 4.5v7A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/><path d="M6 3v10"/></svg><span>资料包</span>`;
-  if (!bundleOptions?.bridge) bundleToggle.hidden = true;
+  const bundle = bundleOptions?.ownerKind && bundleOptions.ownerId ? bundleOptions : null;
+  if (!bundle) bundleToggle.hidden = true;
   const close = document.createElement('button'); close.className = 'mdv-close'; close.type = 'button'; close.title = '关闭侧栏'; close.setAttribute('aria-label', '关闭侧栏'); close.innerHTML = I.x;
   header.append(back, title, seg);
   if (!documentMarkdown) header.append(openWrap, bundleToggle);
+  else if (bundle) header.append(bundleToggle);
   header.append(close);
-  const bundle = bundleOptions?.bridge && bundleOptions.ownerKind && bundleOptions.ownerId ? bundleOptions : null;
   const body = document.createElement('div'); body.className = 'mdv-body';
   const editWrap = document.createElement('div'); editWrap.className = 'mdv-editwrap';
   const gutter = document.createElement('div'); gutter.className = 'mdv-gutter'; gutter.setAttribute('aria-hidden', 'true');
@@ -406,15 +458,20 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
   const sideHead = document.createElement('div'); sideHead.className = 'mdv-sidehead';
   const sideTitle = document.createElement('span'); sideTitle.textContent = '资料包';
   const newFile = document.createElement('button'); newFile.className = 'mdv-add'; newFile.type = 'button'; newFile.textContent = '+'; newFile.title = '新建补充 Markdown'; newFile.setAttribute('aria-label', '新建补充 Markdown');
+  if (documentMarkdown && editor.readOnly) newFile.hidden = true;
   sideHead.append(sideTitle, newFile); side.appendChild(sideHead);
   const fileList = document.createElement('div'); fileList.className = 'mdv-files'; side.appendChild(fileList);
   const resizer = document.createElement('div'); resizer.className = 'mdv-resizer'; resizer.title = '拖拽调整资料包宽度，双击折叠/展开';
   body.append(editWrap, preview);
   if (!documentMarkdown) body.append(resizer, side);
+  else if (bundle) body.append(side);
   const footer = document.createElement('footer'); footer.className = 'mdv-foot';
   const status = document.createElement('span'); status.className = 'mdv-status'; status.textContent = '已打开';
   if (documentMarkdown) status.setAttribute('role', 'status');
   const footActions = document.createElement('div'); footActions.className = 'mdv-foot-actions';
+  const undoDelete = document.createElement('button'); undoDelete.type = 'button'; undoDelete.className = 'mdv-btn mdv-undo-delete';
+  undoDelete.textContent = '撤销删除'; undoDelete.hidden = true;
+  if (documentMarkdown) footActions.append(undoDelete);
   /* 底部右侧「标记」高级感微面板 */
   const paletteWrap = document.createElement('div'); paletteWrap.className = 'mdv-palette-wrap';
   paletteWrap.addEventListener('pointerdown', ev => ev.preventDefault()); // 锁死焦点在编辑区，防 blur 丢原生撤销栈
@@ -674,8 +731,15 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
   /* 资料包无级自由拉伸 + 磁吸贴边收起 */
   let sideWidth = Number(dockStore.get('mdv-side-w', 220)) || 220;
   // 资料包默认展开；仅当在超窄移动端视口(<480px)且用户主动记录折叠时才折叠
-  let isSideCollapsed = window.innerWidth < 480 && dockStore.get('mdv-side-collapsed', '0') === '1';
+  let isSideCollapsed = documentMarkdown ? matchMedia('(max-width:680px), (pointer:coarse) and (max-width:940px) and (max-height:500px)').matches
+    : window.innerWidth < 480 && dockStore.get('mdv-side-collapsed', '0') === '1';
   const applySideWidth = (w, collapsed) => {
+    if (documentMarkdown){
+      side.hidden = collapsed;
+      bundleToggle.classList.toggle('on', !collapsed);
+      bundleToggle.setAttribute('aria-expanded', String(!collapsed));
+      return;
+    }
     if (collapsed || w <= 0){
       side.style.setProperty('--side-w', '0px');
       side.classList.add('collapsed');
@@ -695,6 +759,7 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
   };
   applySideWidth(sideWidth, isSideCollapsed);
   bundleToggle.onclick = () => {
+    if (documentMarkdown){ applySideWidth(sideWidth, !side.hidden); return; }
     const nextCollapsed = !side.classList.contains('collapsed');
     applySideWidth(nextCollapsed ? 0 : (Number(dockStore.get('mdv-side-w', 220)) || 220), nextCollapsed);
   };
@@ -853,7 +918,7 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
   const mdImgHtml = (alt, raw) => {
     let name = raw;
     if (/^https?:\/\//i.test(name)) return `<img src="${escapeAttribute(name)}" alt="${escapeAttribute(alt)}">`;
-    if (!bundle) return `<span class="mdv-imgph">图片仅本地桥模式可预览（${escapePreview(alt || name)}）</span>`;
+    if (!bundle?.bridge) return `<span class="mdv-imgph">图片仅本地桥模式可预览（${escapePreview(alt || name)}）</span>`;
     try { name = decodeURIComponent(name); } catch { /* 非编码名原样用 */ }
     const src = bundle.bridge.assetReadUrl(bundle.ownerKind, bundle.ownerId, name);
     return `<img src="${escapeAttribute(src)}" alt="${escapeAttribute(alt)}" loading="lazy">`;
@@ -1038,20 +1103,21 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
   };
   const refreshFiles = async () => {
     if (!bundle) { side.hidden = true; return; }
-    try { files = await bundle.bridge.listBundleFiles(bundle.ownerKind, bundle.ownerId, true); } catch (error) {
-      bundle.bridge.logError?.('bundle.list.failed', error, { ownerKind: bundle.ownerKind, ownerId: bundle.ownerId });
+    try { files = documentMarkdown ? bundle.list() : await bundle.bridge.listBundleFiles(bundle.ownerKind, bundle.ownerId, true); } catch (error) {
+      bundle.bridge?.logError?.('bundle.list.failed', error, { ownerKind: bundle.ownerKind, ownerId: bundle.ownerId });
       status.textContent = '资料包清单读取失败，当前编辑仍保留';
       return;
     }
     fileList.textContent = '';
     if (!files.length) { const empty = document.createElement('div'); empty.className = 'mdv-empty'; empty.textContent = '暂无补充资料'; fileList.appendChild(empty); return; }
-    const isAgentMeta = file => String(file.name || file.fileName || '') === 'Agent元数据.md' && !file.archived;
+    const isAgentMeta = file => !documentMarkdown && String(file.name || file.fileName || '') === 'Agent元数据.md' && !file.archived;
     for (const file of [...files.filter(f => !isAgentMeta(f)), ...files.filter(isAgentMeta)]) {
       const name = String(file.name || file.fileName || '');
       const agentMeta = isAgentMeta(file);
       const row = document.createElement('div'); row.className = 'mdv-file';
       const button = document.createElement('button'); button.type = 'button'; button.title = agentMeta ? `${name}（Agent 维护的摘要与文件说明，人可修改）` : name;
       button.className = `mdv-name${name === currentName && !file.archived ? ' on' : ''}${file.archived ? ' archived' : ''}${agentMeta ? ' agent-meta' : ''}`;
+      if (documentMarkdown && name === currentName) button.setAttribute('aria-current', 'true');
       const icon = /\.(png|jpe?g|gif|webp|svg)$/i.test(name) ? I.img : /\.md$/i.test(name) ? I.md : I.app;
       button.innerHTML = `${icon}<span></span>`;
       button.querySelector('span').textContent = `${name}${file.isIndex ? ' · 主文档' : file.archived ? ' · 已归档' : agentMeta ? ' · Agent 维护' : ''}`;
@@ -1073,16 +1139,87 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
         ], ev.clientX, ev.clientY);
       });
       row.appendChild(button);
-      if (!file.isIndex) {
+      if (!file.isIndex && !(documentMarkdown && editor.readOnly)) {
         const action = document.createElement('button'); action.className = 'mdv-act'; action.type = 'button'; action.textContent = file.archived ? '恢复' : '…'; action.title = file.archived ? '恢复文件' : '管理文件';
-        action.addEventListener('click', () => void manageBundleFile(file));
+        if (documentMarkdown){
+          action.setAttribute('aria-label', `管理 ${name}`);
+          action.addEventListener('click', () => {
+            const { left, bottom } = action.getBoundingClientRect();
+            openMenu([
+              { id:'mdv-rename', label:'重命名', fn:() => void editDocumentBundle('rename', name) },
+              { id:'mdv-delete', label:'删除', danger:true, fn:() => void editDocumentBundle('delete', name) },
+            ], left, bottom);
+          });
+        } else action.addEventListener('click', () => void manageBundleFile(file));
         row.appendChild(action);
       }
       fileList.appendChild(row);
     }
   };
+  const openDocumentBundleFile = name => {
+    editor.value = bundle.read(name);
+    currentName = name;
+    savedText = baseRaw = editor.value;
+    baseLogical = mdParseMarks(editor.value).logical;
+    title.textContent = title.title = name;
+    status.textContent = '已打开';
+    editor.scrollTop = 0;
+    renderMirror(editor.value);
+    setMode(segPrev.classList.contains('on') ? 'preview' : 'edit');
+    void refreshFiles();
+  };
+  const preserveBundleEdit = async () => {
+    if (!root.isConnected || saving) return false;
+    if (editor.value !== savedText) await doSave();
+    return root.isConnected && editor.value === savedText;
+  };
+  const editDocumentBundle = async (action, name) => {
+    const deleting = action === 'delete';
+    const creating = action === 'create';
+    if (editor.readOnly || saving) return;
+    const result = deleting
+      ? await confirmDialog({ title:'删除补充 Markdown', body:`删除「${name}」？删除后可用地图撤销找回。`, confirmLabel:'删除', danger:true })
+      : await confirmDialog({
+        title:creating ? '新建补充 Markdown' : '重命名补充 Markdown',
+        body:'输入文件名，扩展名 .md 会自动补齐。',
+        confirmLabel:creating ? '新建' : '重命名',
+        nameField:{ value:name || '', validate:value => bundle.validateName(value, name) },
+      });
+    if (result === null || result === false || result === name || !await preserveBundleEdit()) return;
+    try {
+      const saved = deleting ? bundle.remove(name) : creating ? bundle.create(result) : bundle.rename(name, result);
+      if (creating || name === currentName){
+        openDocumentBundleFile(deleting ? 'index.md' : result);
+        if (creating) setMode('edit');
+      } else void refreshFiles();
+      status.textContent = deleting ? '已删除' : saved.message;
+      undoDelete.hidden = !deleting;
+      if (deleting){
+        const stack = undoStack;
+        const length = stack.length;
+        const previous = stack.at(-1);
+        undoDelete.onclick = () => {
+          if (undoStack === stack && stack.length === length && stack.at(-1) === previous) undo();
+          else {
+            undoDelete.hidden = true;
+            toast('地图已有后续改动，请按顺序撤销');
+          }
+        };
+      }
+    } catch (error) {
+      status.textContent = `资料包操作失败：${error.message}`;
+      toast(error.message);
+    }
+  };
   const selectBundleFile = async file => {
     if (!bundle || file.archived) return;
+    if (documentMarkdown){
+      if (!await preserveBundleEdit()) return;
+      const name = file.name;
+      if (name !== currentName) openDocumentBundleFile(name);
+      if (isSideCollapsed) applySideWidth(sideWidth, true);
+      return;
+    }
     if (editor.value !== savedText && !confirm('当前 Markdown 还有未保存内容，切换文件会保留它但不会自动保存。继续吗？')) return;
     try {
       const result = await bundle.bridge.readBundleMarkdown(bundle.ownerKind, bundle.ownerId, String(file.name || file.fileName));
@@ -1119,6 +1256,7 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
   };
   newFile.onclick = () => {
     if (!bundle) return;
+    if (documentMarkdown){ void editDocumentBundle('create'); return; }
     const requested = prompt('补充 Markdown 文件名（例如 notes.md）', 'notes.md');
     if (!requested) return;
     void bundle.bridge.createBundleMarkdown(bundle.ownerKind, bundle.ownerId, requested, `# ${requested.replace(/\.md$/i, '')}\n\n`)
@@ -1163,11 +1301,12 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
     status.textContent = '保存中…';
     try{
       const finalText = editor.value;
-      const result = bundle && currentName !== 'index.md'
+      const result = documentMarkdown ? await bundle.save(currentName, finalText) : bundle && currentName !== 'index.md'
         ? await bundle.bridge.replaceBundleMarkdown(bundle.ownerKind, bundle.ownerId, currentName, finalText, etag)
         : await save(finalText, etag);
       etag = String(result?.etag || etag);
       savedText = finalText;
+      if (documentMarkdown) undoDelete.hidden = true;
       const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       status.textContent = documentMarkdown
         ? (editor.value === savedText ? result.message : '● 未保存')
@@ -1264,7 +1403,7 @@ function showMdEditor(object, path, text, initialEtag, save, bundleOptions = nul
   updateDockSpace(); // dock 扩宽后重算工具条居中偏移,避免压住编辑器顶栏
   renderMirror(text);
   void refreshFiles();
-  void loadEditorCatalog();
+  if (!documentMarkdown) void loadEditorCatalog();
   editor.focus();
 }
 /* 启动时尝试恢复上次项目文件夹(requestPermission 需用户手势,只探测已授权的) */

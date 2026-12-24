@@ -58,18 +58,18 @@ test('installed v8 upgrades to the published worker without retaining private re
     const registration = await navigator.serviceWorker.getRegistration();
     registration?.waiting?.postMessage({ type: 'SKIP_WAITING' });
     const keys = await caches.keys();
-    return window.workerChanged && navigator.serviceWorker.controller?.state === 'activated' && keys.includes('live-dot-map-v11')
+    return window.workerChanged && navigator.serviceWorker.controller?.state === 'activated' && keys.includes('live-dot-map-v12')
       && !keys.includes('live-dot-map-v8');
   }), { timeout:10_000 }).toBe(true);
-  assert.deepEqual(await page.evaluate(() => caches.keys()), ['live-dot-map-v11']);
+  assert.deepEqual(await page.evaluate(() => caches.keys()), ['live-dot-map-v12']);
   for (const path of protectedPaths) assert.equal(await fetchBody(path), 'current response');
   assert.deepEqual(await page.evaluate(async paths => {
-    const cache = await caches.open('live-dot-map-v11');
+    const cache = await caches.open('live-dot-map-v12');
     const matches = await Promise.all(paths.map(path => cache.match(path)));
     return matches.map(Boolean);
   }, protectedPaths), [false, false, false, false]);
   await page.evaluate(async paths => {
-    const cache = await caches.open('live-dot-map-v11');
+    const cache = await caches.open('live-dot-map-v12');
     await Promise.all(paths.map(path => cache.put(path, new Response('stale response'))));
   }, protectedPaths);
   for (const path of protectedPaths) assert.equal(await fetchBody(path), 'current response');

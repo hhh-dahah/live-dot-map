@@ -27,6 +27,12 @@ body:has(#cloud-bar, #panel.editing .mdv-document) #tool-hint{visibility:hidden}
   .mdv-document .mdv-foot{padding:6px 10px}
   .mdv-document .mdv-foot-hint{display:none}
   .mdv-document .mdv-status{white-space:normal;overflow-wrap:anywhere}
+  .mdv-document .mdv-body{flex-direction:column}
+  .mdv-document .mdv-side{width:100%;max-height:40%;min-height:0;border-left:0;border-top:1px solid var(--border)}
+  .mdv-document .mdv-sidehead{padding:0 8px}
+  .mdv-document :is(.mdv-bundle-toggle,.mdv-name,.mdv-act,.mdv-add,.mdv-close,.mdv-back-btn,.mdv-seg button,.mdv-btn-save,.mdv-btn-palette,.mdv-undo-delete),
+  .mdv-name-dialog :is(button,input),.ld-dialog[aria-label="删除补充 Markdown"] button{min-width:44px;min-height:44px}
+  .mdv-name-dialog input{font-size:16px}
   #panel:not(.editing)>header{padding:0 8px;min-height:44px;gap:8px;flex:none}
   #panel:not(.editing)>footer,#panel #dock-grip,#panel #dock-rail{display:none}
   #panel:not(.sheet-expanded):not(.editing)>.body{display:none}

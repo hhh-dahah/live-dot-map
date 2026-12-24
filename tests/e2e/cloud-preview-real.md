@@ -1,6 +1,6 @@
 # 本地云端预览验收
 
-从仓库根目录运行。需要现有锁定依赖、Chrome、JDK 17、已启动的
+从仓库根目录运行。需要现有锁定依赖、Chrome、Edge（跨浏览器回读）、JDK 17、已启动的
 `127.0.0.1:3307/livedotmap`、已打包的 `server/target/livedotmap-server.jar`
 和 `npm run build:edgeone` 生成的静态文件。不要使用 `livedotmap_test`。
 连续验收可使用 `livedotmap_preview_<12 位十六进制字符>` 的独立本地数据库，
@@ -17,6 +17,7 @@ node --test tests/e2e/cloud-preview-real.mjs
 
 只跑一个尺寸时设 `I1_WIDTH` 为 `1440` 或 `390`；不设则跑两个。可省略
 `I1_SCREENSHOTS`。手机尺寸用浏览器真实触摸事件，不是物理手机。
+同时设置 `U7_SCREENSHOTS_ONLY=1` 可只保存资料包相关截图。
 
 脚本自行在回环地址启动 Java（8080）和本地转发（8788）；这两个端口须空闲。
 L3 独占环境可设 `$env:I1_TARGET = 'l3'`，此时改用 8090、8798，

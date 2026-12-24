@@ -49,6 +49,12 @@
 .mdv-resizer:hover::after,.mdv-resizer.dragging::after{background:var(--accent)}
 .mdv-side{width:var(--side-w,230px);flex:none;border-left:1px solid var(--border);background:var(--surface);display:flex;flex-direction:column;min-height:0;transition:width .15s ease}
 .mdv-side.collapsed{width:0 !important;overflow:hidden;border-left:none !important;padding:0 !important}
+.mdv-document .mdv-side{width:clamp(120px,30%,230px)}
+.mdv-document .mdv-side[hidden]{display:none}
+.mdv-document .mdv-sidehead>span,.mdv-document .mdv-bundle-toggle{white-space:nowrap}
+.mdv-document .mdv-undo-delete[hidden]{display:none}
+.tiny-dock .mdv-document .mdv-bundle-toggle span{display:inline}
+.mdv-name-dialog input{width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
 .mdv-resizer.collapsed{display:none}
 .mdv-sidehead{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:11px 12px;font-size:12px;font-weight:600;border-bottom:1px solid var(--border)}
 .mdv-add{width:24px;height:24px;border:0;border-radius:6px;background:none;color:var(--muted);font-size:15px;line-height:1;cursor:pointer;flex:none}

@@ -3,10 +3,49 @@ import test from 'node:test';
 import { createEmptyMap, validateMapDocument } from '../../src/web/shared.mjs';
 import {
   composeFallbackDocument,
+  documentMarkdownName,
   prepareFallbackDocument,
 } from '../../src/web/fallback-document.mjs';
 
 const NOW = '2026-08-11T12:00:00.000Z';
+
+test('线上资料包规范化旧版和新版 JSON、保留重名正文且清除已删字段', () => {
+  const files = [
+    { name:'notes', body:'first' }, { name:'NOTES.MD', body:'second' },
+    { name:'notes (2).md', body:'third' }, { name:'missing.md' },
+    { name:'<script>.md', body:'invalid' }, null,
+  ];
+  const base = {
+    version:1, name:'资料包', routes:[], anns:[],
+    nodes:[{ id:'n1', name:'节点', markdownFiles:files }],
+    edges:[{ id:'e1', name:'方案', from:'n1', to:null, status:'pending', markdownFiles:{} }],
+  };
+  const options = { now: NOW, documentMarkdown:true };
+  const { document } = prepareFallbackDocument(base, options);
+  assert.deepEqual(document.nodes[0].markdownFiles, [
+    { name:'notes.md', body:'first' }, { name:'NOTES (3).md', body:'second' },
+    { name:'notes (2).md', body:'third' },
+  ]);
+  assert.equal(Object.hasOwn(document.edges[0], 'markdownFiles'), false);
+  assert.deepEqual(prepareFallbackDocument(JSON.parse(JSON.stringify(document)), options).document, document);
+  assert.deepEqual(prepareFallbackDocument(base, { now:NOW }).document.nodes[0].markdownFiles, files);
+  const snapshot = structuredClone(document);
+  delete snapshot.nodes[0].markdownFiles;
+  snapshot.edges[0].markdownFiles = [{ name:'方案.md', body:'' }];
+  const changed = composeFallbackDocument(document, snapshot, { now:NOW, commit:true });
+  assert.equal(Object.hasOwn(changed.nodes[0], 'markdownFiles'), false);
+  assert.deepEqual(changed.edges[0].markdownFiles, snapshot.edges[0].markdownFiles);
+  const restored = composeFallbackDocument(changed, document, { now:NOW, commit:true });
+  assert.deepEqual(restored.nodes[0].markdownFiles, document.nodes[0].markdownFiles);
+  assert.equal(Object.hasOwn(restored.edges[0], 'markdownFiles'), false);
+});
+
+test('线上补充文件名追加扩展名并拒绝空名、主文档、路径及非法字符', () => {
+  assert.equal(documentMarkdownName('  长笔记.MD  '), '长笔记.md');
+  for (const name of ['', '   ', '.md', 'INDEX.MD', 'a/b', 'a\\b', 'a:b', '<script>', 'a\t b', 'CON.md']){
+    assert.throws(() => documentMarkdownName(name));
+  }
+});
 
 test('节点和方案正文经过旧 JSON 迁移、合成和撤销仍按画布快照保留', () => {
   const base = {
